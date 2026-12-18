@@ -289,10 +289,10 @@ function renderMon(m) {
   for (const x of [el, hud]) x.classList.toggle('fainted', !m.alive);
   hud.querySelector('.nm').textContent = m.name;
   const p = Math.max(0, m.pct);
-  for (const hp of [el.querySelector('.hp'), hud.querySelector('.hp')]) { hp.style.width = p + '%'; hp.style.background = hpColor(p); }
-  for (const sh of [el.querySelector('.sh'), hud.querySelector('.sh')]) sh.style.width = Math.min(100, m.shieldPct) + '%';
+  for (const hp of [el.querySelector('.hp'), hud.querySelector('.hp')]) { hp.style.transform = `scaleX(${p / 100})`; hp.style.backgroundColor = hpColor(p); }
+  for (const sh of [el.querySelector('.sh'), hud.querySelector('.sh')]) sh.style.transform = `scaleX(${Math.min(100, m.shieldPct) / 100})`;
   hud.querySelector('.hptext').textContent = (mine ? `${m.hp}/${m.maxhp}` : `${m.pct}%`) + (m.shieldPct > 0 ? (mine ? ` +${m.shield}` : ` +${m.shieldPct}%`) : '');
-  hud.querySelector('.meter div').style.width = Math.min(100, m.meter) + '%';
+  hud.querySelector('.meter div').style.transform = `scaleX(${Math.min(100, m.meter) / 100})`;
   hud.querySelector('.status').innerHTML = m.buffs.map(([n, d]) => statusIcon(n, d, true)).join('') + m.debuffs.map(([n, d]) => statusIcon(n, d, false)).join('');
   const tip = [`<b>${esc(m.key)}</b> (${SLOT_NAME[m.slot]})`, m.houses.join(' / ')];
   if (m.stats) tip.push(STATS.map((s, k) => `${s} ${m.stats[k]}`).join(' · '));

@@ -55,12 +55,13 @@ main#battle { padding: 8px 16px; max-width: 1500px; margin: 0 auto; }
 .mon .sprite { display: block; image-rendering: pixelated; background-size: 400% 300%; background-repeat: no-repeat; }
 .mon.foe .sprite { transform: scaleX(-1); }
 .mon .mini { position: relative; width: 34px; height: 5px; background: #4a3b36; border: 1px solid var(--black); border-radius: 3px; overflow: hidden; margin-bottom: 3px; }
-.mon .mini .hp { position: absolute; left: 0; top: 0; height: 100%; transition: width .4s ease-out, background .4s; }
+.mon .mini .hp { position: absolute; left: 0; top: 0; height: 100%; width: 100%; transform-origin: 0 50%; transition: transform .4s ease-out, background-color .4s; will-change: transform; }
 .mon.fainted, .hud.fainted { opacity: .28; filter: grayscale(1); }
 .mon.active .mini { box-shadow: 0 0 0 2px var(--yellow), 0 0 8px var(--yellow); }
 .mon.active .sprite { filter: drop-shadow(0 0 4px #fff3a8); }
 .mon.targetable { cursor: pointer; }
-.mon.targetable .sprite { animation: pulseSprite .9s infinite; }
+.mon.targetable::before { content: ''; position: absolute; left: 50%; bottom: -6%; width: 120%; height: 34%; translate: -50% 0; border-radius: 50%; background: radial-gradient(closest-side, rgba(209, 92, 98, .85), rgba(209, 92, 98, 0)); animation: ringPulse .9s ease-in-out infinite; pointer-events: none; z-index: -1; will-change: opacity, transform; }
+@keyframes ringPulse { 0%, 100% { opacity: .35; transform: scale(.9) } 50% { opacity: 1; transform: scale(1.05) } }
 @keyframes pulseSprite { 0%, 100% { filter: drop-shadow(0 0 0 var(--red)) } 50% { filter: drop-shadow(0 0 6px var(--red)) drop-shadow(0 0 2px var(--red)) } }
 .mon.lunge-right .sprite { animation: lungeR .32s cubic-bezier(.3,.7,.4,1); }
 .mon.lunge-left .sprite { animation: lungeL .32s cubic-bezier(.3,.7,.4,1); }
@@ -81,13 +82,13 @@ main#battle { padding: 8px 16px; max-width: 1500px; margin: 0 auto; }
 .hud .nm { font-weight: bold; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hud .houses img { width: 14px; height: 14px; }
 .hud .bar { position: relative; height: 9px; background: #4a3b36; border: 2px solid var(--black); border-radius: 5px; overflow: hidden; margin-top: 2px; }
-.hud .bar .hp { position: absolute; left: 0; top: 0; bottom: 0; transition: width .4s ease-out, background .4s; }
+.hud .bar .hp { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; transform-origin: 0 50%; transition: transform .4s ease-out, background-color .4s; will-change: transform; }
 /* shield: grey over the HP bar, as a share of max HP */
-.hud .bar .sh, .mon .mini .sh { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(176, 184, 189, .9); border-right: 1px solid #6f777c; transition: width .4s ease-out; pointer-events: none; }
-.mon .mini .sh { border-right: 0; }
+.hud .bar .sh, .mon .mini .sh { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(176, 184, 189, .9); width: 100%; transform-origin: 0 50%; transition: transform .4s ease-out; pointer-events: none; will-change: transform; }
+
 .hud .hptext { font-size: 10px; white-space: nowrap; }
 .hud .meter { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; }
-.hud .meter div { height: 100%; background: var(--yellow); transition: width .4s; }
+.hud .meter div { height: 100%; width: 100%; transform-origin: 0 50%; background: var(--yellow); transition: transform .4s; }
 .hud .status { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; max-height: 40px; overflow: hidden; }
 .si, .tk { display: inline-flex; align-items: center; gap: 1px; }
 .si i { display: block; width: 18px; height: 18px; background: url(status/buffDebuffLarge.png) no-repeat; background-size: 180px 72px; image-rendering: pixelated; }
@@ -99,12 +100,12 @@ main#battle { padding: 8px 16px; max-width: 1500px; margin: 0 auto; }
 .hud.active { box-shadow: 0 0 0 2px var(--yellow), 0 0 10px var(--yellow); }
 .hud.targetable { cursor: pointer; animation: pulse .9s infinite; }
 @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 2px var(--red); } 50% { box-shadow: 0 0 0 2px var(--red), 0 0 12px var(--red); } }
-.float { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); font-weight: bold; font-size: 20px; pointer-events: none; text-shadow: 0 0 3px #000, 0 0 3px #000; animation: floatUp 1.3s ease-out forwards; white-space: nowrap; z-index: 5; }
+.float { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); font-weight: bold; font-size: 20px; pointer-events: none; text-shadow: 0 0 3px #000, 0 0 3px #000; animation: floatUp 1.3s ease-out forwards; white-space: nowrap; z-index: 5; will-change: translate, opacity; }
 .float.dmg { color: #ff8a8a; }
 .float.heal { color: #9cf08a; }
 .float.shield { color: #8cc4ff; }
 .float.st { color: #ffe27a; font-size: 13px; }
-@keyframes floatUp { 0% { opacity: 0; margin-top: 10px } 15% { opacity: 1 } 100% { opacity: 0; margin-top: -55px } }
+@keyframes floatUp { 0% { opacity: 0; translate: 0 10px } 15% { opacity: 1 } 100% { opacity: 0; translate: 0 -55px } }
 .banner { position: absolute; left: 50%; top: 18%; transform: translate(-50%, -50%) scale(.9); background: var(--black); color: var(--white); border: 3px solid var(--yellow); border-radius: 10px; padding: 8px 18px; font-weight: bold; font-size: 18px; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none; z-index: 3000; white-space: nowrap; }
 .banner.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 
@@ -131,4 +132,6 @@ main#battle { padding: 8px 16px; max-width: 1500px; margin: 0 auto; }
 
 /* house effectiveness badge over a mon the hovered / picked move would hit */
 .mult { position: absolute; left: 50%; bottom: 100%; margin-bottom: 4px; background: url(ui/houseEffectivePercents.png) no-repeat; image-rendering: pixelated; pointer-events: none; z-index: 5; animation: multBob .9s ease-in-out infinite; }
-@keyframes multBob { 0%, 100% { margin-bottom: 4px } 50% { margin-bottom: 7px } }
+@keyframes multBob { 0%, 100% { transform: translateY(0) } 50% { transform: translateY(-3px) } }
+
+.fx { will-change: background-position; }
