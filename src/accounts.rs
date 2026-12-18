@@ -303,12 +303,22 @@ enum Backend {
     Neon { endpoint: String, url: String },
 }
 
+/// DNS lookup with a 10 s limit, so a stuck lookup fails with an error instead of hanging startup
+fn timed_resolve(addr: &str) -> std::io::Result<Vec<std::net::SocketAddr>> {
+    use std::net::ToSocketAddrs;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let a = addr.to_string();
+    std::thread::spawn(move || { let _ = tx.send(a.to_socket_addrs().map(|i| i.collect::<Vec<_>>())); });
+    rx.recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap_or_else(|_| Err(std::io::Error::new(std::io::ErrorKind::TimedOut, format!("DNS lookup for {addr} took over 10 s"))))
+}
+
 /// one shared HTTPS client using native-tls (ureq has no TLS backend unless one is given)
 fn agent() -> &'static ureq::Agent {
     static A: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
     A.get_or_init(|| {
         let tls = native_tls::TlsConnector::new().expect("TLS setup");
-        ureq::AgentBuilder::new().tls_connector(std::sync::Arc::new(tls)).timeout(std::time::Duration::from_secs(20)).build()
+        ureq::AgentBuilder::new().tls_connector(std::sync::Arc::new(tls)).resolver(timed_resolve).timeout_connect(std::time::Duration::from_secs(10)).timeout(std::time::Duration::from_secs(20)).build()
     })
 }
 
@@ -401,6 +411,7 @@ pub fn init(data_dir: &std::path::Path) {
             if host.is_empty() {
                 panic!("DATABASE_URL doesn't look like a postgres connection string");
             }
+            eprintln!("accounts: connecting to Neon at {host}");
             Backend::Neon { endpoint: format!("https://{host}/sql"), url }
         }
         _ => Backend::Local(data_dir.join("local_db.json").to_string_lossy().into_owned()),
@@ -409,6 +420,7 @@ pub fn init(data_dir: &std::path::Path) {
     let mut log: Vec<Value> = Vec::new();
     match &backend {
         Backend::Neon { endpoint, url } => {
+            eprintln!("accounts: creating tables");
             for q in SCHEMA {
                 neon(endpoint, url, q, vec![]).unwrap_or_else(|e| panic!("database setup failed: {e}"));
             }

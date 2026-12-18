@@ -1378,6 +1378,7 @@ fn build_dex(raw: &Value) -> String {
 }
 
 fn main() {
+    eprintln!("mppvp starting");
     // the look-ahead AI for vs-AI rooms
     std::env::set_var("MONSIM_LOOK_AI", "1");
     let data = std::env::var("MPPVP_DATA").unwrap_or_else(|_| "data/game_data.json".into());
