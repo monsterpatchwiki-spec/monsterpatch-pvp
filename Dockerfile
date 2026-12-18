@@ -1,5 +1,5 @@
 # Monsterpatch PvP: build the Rust server, then ship it with the web client and game data.
-FROM rust:1-slim AS build
+FROM rust:1-slim-bookworm AS build
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
