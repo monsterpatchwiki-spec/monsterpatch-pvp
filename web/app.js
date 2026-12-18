@@ -241,7 +241,7 @@ function renderState(s) {
 function setActive(i) { document.querySelectorAll('.mon, .hud').forEach(e => e.classList.toggle('active', +e.dataset.i === i)); }
 function floatText(i, text, cls, delay = 0) {
   const el = monEl(i); if (!el) return;
-  setTimeout(() => { const f = document.createElement('div'); f.className = 'float ' + cls; f.textContent = text; el.appendChild(f); setTimeout(() => f.remove(), 1400); }, delay);
+  setTimeout(() => { const f = document.createElement('div'); f.className = 'float ' + cls; f.textContent = text; el.appendChild(f); setTimeout(() => f.remove(), 2500); }, delay);
 }
 async function banner(text, ms = 900) { if (queue.length > 6) return; const b = $('banner'); b.textContent = text; b.classList.add('show'); await sleep(ms); b.classList.remove('show'); }
 function anim(i, cls) { const el = cls === 'hit' ? (monEl(i) && monEl(i).querySelector('.sprite')) : monEl(i); if (!el) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); setTimeout(() => el.classList.remove(cls), 600); }

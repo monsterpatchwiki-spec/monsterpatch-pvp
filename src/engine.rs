@@ -3057,8 +3057,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                             self.shuffle(t);
                         }
                     }
-                }
-                if trig >= 2 {
+                    // PvP: snapshot after every single hit on every target, so the client plays them one by one
                     if let Some(log) = self.hit_log.as_mut() {
                         log.push(self.mons.iter().map(|m| (m.hp, m.shield)).collect());
                     }
