@@ -362,8 +362,6 @@ fn mon_view(b: &B, i: usize, viewer: usize) -> Value {
         "maxhp": if own { m.maxhp } else { 100 },
         "shield": if own { json!(m.shield) } else { json!(pct(m.shield)) },
         "pct": pct(m.hp), "shieldPct": pct(m.shield),
-        // exact numbers for both sides, so damage shows as a number like in the game (user, Dec 18)
-        "hpRaw": m.hp, "shieldRaw": m.shield, "maxhpRaw": m.maxhp,
         "buffs": buffs, "debuffs": debuffs, "meter": (m.meter * 10.0).round() / 10.0,
         "moves": moves, "passives": passives, "item": item,
         "stats": if own { json!(m.spec.stats) } else { Value::Null },

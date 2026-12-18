@@ -254,16 +254,16 @@ function showDiffs(prev, next) {
   next.mons.forEach((m, i) => {
     const o = prev && prev.mons[i]; if (!o) return;
     const mine = m.side === me();
-    // exact numbers for both sides (hpRaw / shieldRaw); the foe's HP still shows as % on its card
-    const dv = (m.hpRaw ?? m.hp) - (o.hpRaw ?? o.hp);
-    const ds = (m.shieldRaw ?? m.shield) - (o.shieldRaw ?? o.shield);
-    const pctOf = x => mine ? '' : ` (${Math.round(Math.abs(x) * 1000 / (m.maxhpRaw || 1)) / 10}%)`;
+    // your team: exact HP numbers; the foe: % of max HP only (the server never sends the foe's exact HP)
+    const r1 = x => mine ? x : Math.round(x * 10) / 10;
+    const dv = r1(m.hp - o.hp), ds = r1(m.shield - o.shield);
+    const u = mine ? '' : '%';
     let k = 0;
     if (dv < 0 || (ds < 0 && dv === 0)) { anim(i, 'hit'); pose(i, [4, 5], 300); }
-    if (ds < 0) { floatText(i, `${ds}`, 'shield', 0); logLine(`${owner(m)} ${esc(m.name)}'s shield took <b>${-ds}</b> damage.`); any = true; k++; }
-    if (dv < 0) { floatText(i, `${dv}`, 'dmg', 220 * k++); logLine(`${owner(m)} ${esc(m.name)} took <b>${-dv}</b> damage${pctOf(dv)}.`); any = true; }
-    if (dv > 0) { floatText(i, `+${dv}`, 'heal', 220 * k++); logLine(`${owner(m)} ${esc(m.name)} healed <b>${dv}</b> HP${pctOf(dv)}.`); any = true; }
-    if (ds > 0) { floatText(i, `+${ds} shield`, 'shield', 220 * k++); logLine(`${owner(m)} ${esc(m.name)} gained <b>${ds}</b> shield.`); any = true; }
+    if (ds < 0) { floatText(i, `${ds}${u}`, 'shield', 0); logLine(`${owner(m)} ${esc(m.name)}'s shield took <b>${r1(-ds)}${u}</b> damage.`); any = true; k++; }
+    if (dv < 0) { floatText(i, `${dv}${u}`, 'dmg', 220 * k++); logLine(`${owner(m)} ${esc(m.name)} took <b>${r1(-dv)}${u}</b> damage.`); any = true; }
+    if (dv > 0) { floatText(i, `+${dv}${u}`, 'heal', 220 * k++); logLine(`${owner(m)} ${esc(m.name)} healed <b>${dv}${u}</b> HP.`); any = true; }
+    if (ds > 0) { floatText(i, `+${ds}${u} shield`, 'shield', 220 * k++); logLine(`${owner(m)} ${esc(m.name)} gained <b>${ds}${u}</b> shield.`); any = true; }
     const oldB = new Set(o.buffs.map(x => x[0])), oldD = new Set(o.debuffs.map(x => x[0]));
     for (const [n] of m.buffs) if (!oldB.has(n)) { floatText(i, '▲ ' + n, 'st', 250 * k++); logLine(`${owner(m)} ${esc(m.name)} gained ${n}.`); any = true; }
     for (const [n] of m.debuffs) if (!oldD.has(n)) { floatText(i, '▼ ' + n, 'st', 250 * k++); logLine(`${owner(m)} ${esc(m.name)} got ${n}.`); any = true; }
