@@ -254,3 +254,21 @@ table.board td.acts { display: flex; flex-wrap: wrap; gap: 4px; }
 .tb-side.tb-off .tb-mx { font-size: 12px; }
 .tb-side.tb-off .tb-mx th, .tb-side.tb-off .tb-mx td { padding: 6px 8px; }
 .tb-side.tb-def .tb-mx { width: 100%; }
+/* RANKED tab: left column holds the ranked panel and the live leaderboard */
+.tab > .col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+/* fuller team cards on the play tabs */
+.tcard .tslot { text-align: center; font-size: 10px; }
+.tcard .tline { display: flex; gap: 4px; margin: 3px 0; flex-wrap: wrap; }
+.tcard .hchip { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border: 1px solid var(--black); border-radius: 4px; font-size: 11px; font-weight: bold; }
+.tcard .hchip img { width: 14px; height: 14px; }
+.tcard .tlabel { font-size: 10px; font-weight: bold; text-transform: uppercase; opacity: .6; margin-top: 5px; }
+.tcard .chip.mvc { font-weight: bold; }
+.tcard .chip.mvc small { font-weight: normal; opacity: .8; }
+.tcard .chip.start { background: #eadcff; }
+.tcard .tdesc { font-size: 10px; margin-top: 3px; opacity: .8; }
+.tcard .tstats { display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px; margin-top: 6px; }
+.tcard .tstats div { border: 1px solid var(--black); border-radius: 4px; text-align: center; padding: 2px 0; background: var(--white); line-height: 1.2; }
+.tcard .tstats span { display: block; font-size: 9px; opacity: .7; }
+.tcard .tstats b { font-size: 12px; }
+.tcard .tstats small { color: #3f7d2c; font-weight: bold; margin-left: 1px; }
+.tcard .tstats i { font-style: normal; color: var(--red); font-size: 9px; margin-left: 1px; }

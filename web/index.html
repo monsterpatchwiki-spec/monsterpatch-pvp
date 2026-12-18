@@ -26,6 +26,7 @@
   <div id="lobbyMsg" class="msg"></div>
 
   <section class="tab" id="tab-ranked">
+    <div class="col">
     <div class="panel">
       <h2>RANKED</h2>
       <div id="rankedOut">
@@ -38,6 +39,13 @@
         <p id="queueInfo" class="note"></p>
         <p class="note">You're matched with someone near your rating; the range widens the longer you wait. Each move has a 90 second clock, and running out loses the battle.</p>
       </div>
+    </div>
+    <div class="panel">
+      <h2>LEADERBOARD <span class="live">● LIVE</span></h2>
+      <p id="miniInfo" class="note"></p>
+      <table class="board"><thead><tr><th>#</th><th>Player</th><th>Rating</th><th>W-L-D</th></tr></thead><tbody id="miniBody"></tbody></table>
+      <button class="btn small" data-goto="board">FULL LEADERBOARD</button>
+    </div>
     </div>
     <div class="panel"><h2>YOUR TEAM</h2><div class="teampick"></div><div class="teamview"></div></div>
   </section>

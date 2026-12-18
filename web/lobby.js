@@ -81,13 +81,22 @@ function renderTeams() {
   });
   $('bTeams').innerHTML = opts;
   const squad = teamOut();
-  const html = !squad.length ? '<p class="note">This team is empty. Build one in the TEAM BUILDER tab.</p>' : squad.map(s => {
+  const html = !squad.length ? '<p class="note">This team is empty. Build one in the TEAM BUILDER tab.</p>' : squad.map((s, i) => {
     const e = entryOf(s);
-    return `<div class="tcard" style="order:${+s.slot || 0}"><div><img src="${e ? e.sprite : ''}" alt=""></div><div>
-      <b>${esc(e ? e.key : s.mon)}</b> <span class="houses">${e ? houseIcons(e.houses) : ''}</span> <span class="note">${SLOT_NAME[s.slot] || ''}</span>${e ? '' : ' <span class="msg">not in battle data</span>'}
-      <div class="chips">${(s.moves || []).filter(Boolean).map(m => `<span class="chip" data-tip="${esc(moveInfo(m))}">${esc(m)}</span>`).join('')}</div>
-      <div class="chips">${(s.passives || []).filter(Boolean).map(p => `<span class="chip" data-tip="${esc(passiveInfo(p))}">${esc(p)}</span>`).join('')}</div>
-      <div class="chips">${s.item ? `<span class="chip" data-tip="${esc(itemInfo(s.item))}">${esc(s.item)}</span>` : ''}${s.vibe ? `<span class="chip">${esc(s.vibe)}</span>` : ''}</div></div></div>`;
+    if (!e) return `<div class="tcard" style="order:${+s.slot || 0}"><div></div><div><b>${esc(s.mon)}</b> <span class="msg">not in battle data</span></div></div>`;
+    const m = squadToModel(s, i), st = statsOf(e, m), g = growthOf(e, m);
+    const mv = x => { const d = DEX.moves[x] || {}, h = d.house || 'Normal';
+      return `<span class="chip mvc" style="background:${TYPE_COLORS[h]};color:${DARK_TYPES.includes(h) ? '#eadfc1' : '#342420'}" data-tip="${esc(moveInfo(x))}">${esc(x)}<small>${d.power ? ' ' + d.power : ''}${d.cd ? ' · CD' + d.cd : ''}</small></span>`; };
+    const pas = (s.passives || []).filter(Boolean);
+    return `<div class="tcard" style="order:${+s.slot || 0}"><div><img src="${e.sprite}" alt=""><div class="note tslot">${SLOT_NAME[s.slot] || ''}</div></div><div>
+      <b>${esc(s.nickname || e.key)}</b>${s.nickname ? ` <span class="note">${esc(e.key)}</span>` : ''}
+      <div class="tline">${e.houses.map(h => `<span class="hchip" style="background:${TYPE_COLORS[h]};color:${DARK_TYPES.includes(h) ? '#eadfc1' : '#342420'}">${houseIcons([h])}${esc(h)}</span>`).join('')}</div>
+      <div class="tlabel">Moves</div><div class="chips">${(s.moves || []).filter(Boolean).map(mv).join('')}</div>
+      <div class="tlabel">Passives</div><div class="chips">${pas.map((p, k) => `<span class="chip${k === 0 ? ' start' : ''}" data-tip="${esc(passiveInfo(p))}">${k === 0 ? '★ ' : ''}${esc(p)}</span>`).join('')}</div>
+      <div class="tlabel">Item · Vibe</div><div class="chips">${s.item ? `<span class="chip" data-tip="${esc(itemInfo(s.item))}">${esc(s.item)}</span>` : '<span class="note">no item</span>'}${s.vibe ? `<span class="chip">${esc(s.vibe)}</span>` : ''}</div>
+      ${s.item && DEX.items[s.item] ? `<div class="tdesc">${esc(DEX.items[s.item].description)}</div>` : ''}
+      <div class="tstats">${STATS.map(k => `<div><span>${k}</span><b>${st[k]}</b>${g[k] ? `<small>+${g[k]}</small>` : ''}${m.grades[k] && m.grades[k] !== 'S' ? `<i>${m.grades[k]}</i>` : ''}</div>`).join('')}</div>
+    </div></div>`;
   }).join('');
   document.querySelectorAll('.teamview').forEach(v => v.innerHTML = html);
 }
@@ -277,6 +286,12 @@ async function boardLoop() {
     $('boardInfo').textContent = `${r.players} ranked players · ${r.live} battles live · ${r.inQueue} searching${r.myRank ? ` · you are #${r.myRank}` : ''}`;
     $('boardBody').innerHTML = r.top.length ? r.top.map(u => `<tr class="${u.me ? 'me' : ''}"><td>${u.rank}</td><td>${esc(u.name)}</td><td>${u.rating}</td><td>${u.wins}</td><td>${u.losses}</td><td>${u.draws}</td></tr>`).join('')
       : '<tr><td colspan="6" class="note">No ranked games yet. Be the first!</td></tr>';
+    // the small board on the RANKED tab: top 10, plus your own row if you're further down
+    const row = u => `<tr class="${u.me ? 'me' : ''}"><td>${u.rank}</td><td>${esc(u.name)}</td><td>${u.rating}</td><td>${u.wins}-${u.losses}-${u.draws}</td></tr>`;
+    const mineRow = r.top.find(u => u.me);
+    $('miniInfo').textContent = `${r.players} ranked players · ${r.live} live · ${r.inQueue} searching`;
+    $('miniBody').innerHTML = r.top.length ? r.top.slice(0, 10).map(row).join('') + (mineRow && mineRow.rank > 10 ? `<tr><td colspan="4" class="note">…</td></tr>${row(mineRow)}` : '')
+      : '<tr><td colspan="4" class="note">No ranked games yet. Be the first!</td></tr>';
     if (ME) { const mine = r.top.find(u => u.me); if (mine && mine.rating !== ME.rating) refreshMe(); }
   }
 }
