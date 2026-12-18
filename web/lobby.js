@@ -285,13 +285,13 @@ async function boardLoop() {
     v = r.v;
     $('boardInfo').textContent = `${r.players} ranked players · ${r.live} battles live · ${r.inQueue} searching${r.myRank ? ` · you are #${r.myRank}` : ''}`;
     $('boardBody').innerHTML = r.top.length ? r.top.map(u => `<tr class="${u.me ? 'me' : ''}"><td>${u.rank}</td><td>${esc(u.name)}</td><td>${u.rating}</td><td>${u.wins}</td><td>${u.losses}</td><td>${u.draws}</td></tr>`).join('')
-      : '<tr><td colspan="6" class="note">No ranked games yet. Be the first!</td></tr>';
+      : '<tr><td colspan="6" class="note">No players yet. Sign up to be the first!</td></tr>';
     // the small board on the RANKED tab: top 10, plus your own row if you're further down
     const row = u => `<tr class="${u.me ? 'me' : ''}"><td>${u.rank}</td><td>${esc(u.name)}</td><td>${u.rating}</td><td>${u.wins}-${u.losses}-${u.draws}</td></tr>`;
     const mineRow = r.top.find(u => u.me);
     $('miniInfo').textContent = `${r.players} ranked players · ${r.live} live · ${r.inQueue} searching`;
     $('miniBody').innerHTML = r.top.length ? r.top.slice(0, 10).map(row).join('') + (mineRow && mineRow.rank > 10 ? `<tr><td colspan="4" class="note">…</td></tr>${row(mineRow)}` : '')
-      : '<tr><td colspan="4" class="note">No ranked games yet. Be the first!</td></tr>';
+      : '<tr><td colspan="4" class="note">No players yet. Sign up to be the first!</td></tr>';
     if (ME) { const mine = r.top.find(u => u.me); if (mine && mine.rating !== ME.rating) refreshMe(); }
   }
 }

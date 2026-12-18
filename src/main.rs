@@ -901,7 +901,7 @@ fn api_leaderboard(req: &Req) -> Resp {
     while d.version == v && Instant::now() < deadline {
         d = s.cv.wait_timeout(d, deadline.saturating_duration_since(Instant::now())).unwrap_or_else(|e| e.into_inner()).0;
     }
-    let mut rows: Vec<&User> = d.users.values().filter(|u| !u.banned && u.wins + u.losses + u.draws > 0).collect();
+    let mut rows: Vec<&User> = d.users.values().filter(|u| !u.banned).collect();
     rows.sort_by(|a, b| b.rating.partial_cmp(&a.rating).unwrap().then(a.name.cmp(&b.name)));
     let my_rank = me.and_then(|id| rows.iter().position(|u| u.id == id)).map(|p| p + 1);
     let top: Vec<Value> = rows.iter().take(100).enumerate().map(|(i, u)| json!({"rank": i + 1, "name": u.name, "rating": u.rating.round(),
