@@ -241,7 +241,16 @@ function renderState(s) {
 function setActive(i) { document.querySelectorAll('.mon, .hud').forEach(e => e.classList.toggle('active', +e.dataset.i === i)); }
 function floatText(i, text, cls, delay = 0) {
   const el = monEl(i); if (!el) return;
-  setTimeout(() => { const f = document.createElement('div'); f.className = 'float ' + cls; f.textContent = text; el.appendChild(f); setTimeout(() => f.remove(), 2500); }, delay);
+  // one at a time per mon: each new line waits its turn, then pushes the earlier ones up so they never overlap
+  const now = performance.now(), at = Math.max(now + delay, el._floatFree || 0);
+  el._floatFree = at + 450;
+  setTimeout(() => {
+    const old = [...el.querySelectorAll('.float')];
+    old.slice(0, Math.max(0, old.length - 2)).forEach(o => o.remove());   // at most 3 lines per mon
+    old.slice(-2).forEach(o => { o._y = (o._y || 0) - 26; o.style.translate = `0 ${o._y}px`; });
+    const f = document.createElement('div'); f.className = 'float ' + cls; f.textContent = text; el.appendChild(f);
+    setTimeout(() => f.remove(), 2500);
+  }, at - now);
 }
 async function banner(text, ms = 900) { if (queue.length > 6) return; const b = $('banner'); b.textContent = text; b.classList.add('show'); await sleep(ms); b.classList.remove('show'); }
 function anim(i, cls) { const el = cls === 'hit' ? (monEl(i) && monEl(i).querySelector('.sprite')) : monEl(i); if (!el) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); setTimeout(() => el.classList.remove(cls), 600); }
@@ -264,7 +273,7 @@ function showDiffs(prev, next, noHit = -1) {
     if (ds < 0) { floatText(i, `${ds}${u}`, 'shield', 0); logLine(`${owner(m)} ${esc(m.name)}'s shield took <b>${r1(-ds)}${u}</b> damage.`); any = true; k++; }
     if (dv < 0) { floatText(i, `${dv}${u}`, 'dmg', 220 * k++); logLine(`${owner(m)} ${esc(m.name)} took <b>${r1(-dv)}${u}</b> damage.`); any = true; }
     if (dv > 0) { floatText(i, `+${dv}${u}`, 'heal', 220 * k++); logLine(`${owner(m)} ${esc(m.name)} healed <b>${dv}${u}</b> HP.`); any = true; }
-    if (ds > 0) { floatText(i, `+${ds}${u} shield`, 'shield', 220 * k++); logLine(`${owner(m)} ${esc(m.name)} gained <b>${ds}${u}</b> shield.`); any = true; }
+    if (ds > 0) { floatText(i, `+${ds}${u}`, 'shield', 220 * k++); logLine(`${owner(m)} ${esc(m.name)} gained <b>${ds}${u}</b> shield.`); any = true; }
     const oldB = new Set(o.buffs.map(x => x[0])), oldD = new Set(o.debuffs.map(x => x[0]));
     for (const [n] of m.buffs) if (!oldB.has(n)) { floatText(i, '▲ ' + n, 'st', 250 * k++); logLine(`${owner(m)} ${esc(m.name)} gained ${n}.`); any = true; }
     for (const [n] of m.debuffs) if (!oldD.has(n)) { floatText(i, '▼ ' + n, 'st', 250 * k++); logLine(`${owner(m)} ${esc(m.name)} got ${n}.`); any = true; }
