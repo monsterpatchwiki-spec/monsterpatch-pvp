@@ -144,6 +144,7 @@ fn parse_team(v: &Value) -> Result<Vec<(Spec, u8)>, String> {
         }
         let legal = Game::legal_passives(e);
         let mut passives: Vec<String> = Vec::new();
+        let mut bred: Option<String> = None;
         for p in s["passives"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
             let p = p.as_str().unwrap_or("").trim().to_uppercase();
             if p.is_empty() || passives.contains(&p) {
@@ -153,7 +154,12 @@ fn parse_team(v: &Value) -> Result<Vec<(Spec, u8)>, String> {
                 return Err(format!("{key}: unknown passive {p}"));
             }
             if !legal.contains(&p) {
-                return Err(format!("{key} can't have {p}"));
+                // breeding hands down one passive (the egg inherits a parent's first passive), so one passive
+                // from outside the mon's own list is allowed (user, Dec 18)
+                if bred.is_some() {
+                    return Err(format!("{key} can only have one bred passive ({} and {p} are both outside its own passives)", bred.unwrap()));
+                }
+                bred = Some(p.clone());
             }
             passives.push(p);
         }
