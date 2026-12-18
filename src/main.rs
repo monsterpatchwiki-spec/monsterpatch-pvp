@@ -45,6 +45,18 @@ static GAME: OnceLock<&'static Game> = OnceLock::new();
 static RAW: OnceLock<Value> = OnceLock::new();
 static DEX: OnceLock<String> = OnceLock::new();
 static HUB: OnceLock<Hub> = OnceLock::new();
+/// passives that can be bred onto any mon: every mon's starting passive (the sim's starter_pool.json)
+static BRED_POOL: OnceLock<Vec<String>> = OnceLock::new();
+/// bred passives the sim only allows on a mon in the front (builds.rs FRONT_ONLY)
+const FRONT_ONLY: [&str; 2] = ["BUSHIDO", "BRUISER"];
+fn bred_pool() -> &'static Vec<String> {
+    BRED_POOL.get_or_init(|| {
+        let data = std::env::var("MPPVP_DATA").unwrap_or_else(|_| "data/game_data.json".into());
+        let path = std::path::Path::new(&data).with_file_name("starter_pool.json");
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).expect("data/starter_pool.json")).unwrap();
+        v.as_object().unwrap().keys().cloned().collect()
+    })
+}
 static SEED: Mutex<u64> = Mutex::new(0);
 
 fn g() -> &'static Game {
@@ -154,10 +166,12 @@ fn parse_team(v: &Value) -> Result<Vec<(Spec, u8)>, String> {
                 return Err(format!("{key}: unknown passive {p}"));
             }
             if !legal.contains(&p) {
-                // breeding hands down one passive (the egg inherits a parent's first passive), so one passive
-                // from outside the mon's own list is allowed (user, Dec 18)
-                if bred.is_some() {
-                    return Err(format!("{key} can only have one bred passive ({} and {p} are both outside its own passives)", bred.unwrap()));
+                // breeding: same rule as the sim, one passed-down passive taken from the mons' starting passives
+                if !bred_pool().contains(&p) {
+                    return Err(format!("{key} can't have {p} (not in its passives, and only starting passives can be bred)"));
+                }
+                if let Some(b) = &bred {
+                    return Err(format!("{key} can only have one bred passive ({b} and {p} are both outside its own passives)"));
                 }
                 bred = Some(p.clone());
             }
@@ -196,6 +210,11 @@ fn parse_team(v: &Value) -> Result<Vec<(Spec, u8)>, String> {
             Some(x) if (1..=4).contains(&x) && !used_slots.contains(&(x as u8)) => x as u8,
             _ => *DEFAULT_SLOTS.iter().find(|x| !used_slots.contains(x)).unwrap(),
         };
+        if let Some(b) = &bred {
+            if FRONT_ONLY.contains(&b.as_str()) && slot % 2 == 1 {
+                return Err(format!("{key}: bred {b} only works in the front, but it's placed in the back"));
+            }
+        }
         used_slots.push(slot);
         out.push((g.compile_custom(&key, &passives, &growth, &grades, &vibe, &moves, &item), slot));
     }
