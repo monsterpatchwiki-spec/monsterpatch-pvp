@@ -290,7 +290,7 @@ pub fn mail_ready() -> bool {
 pub fn send_mail(to: &str, subject: &str, text: &str) {
     let (Ok(key), Ok(from)) = (std::env::var("BREVO_API_KEY"), std::env::var("MAIL_FROM")) else { return };
     let body = json!({"sender": {"name": "Monsterpatch PvP", "email": from}, "to": [{"email": to}], "subject": subject, "textContent": text});
-    let r = ureq::post("https://api.brevo.com/v3/smtp/email").set("api-key", &key).set("accept", "application/json")
+    let r = agent().post("https://api.brevo.com/v3/smtp/email").set("api-key", &key).set("accept", "application/json")
         .timeout(Duration::from_secs(15)).send_json(body);
     if let Err(e) = r {
         eprintln!("email failed: {e}");
@@ -303,8 +303,17 @@ enum Backend {
     Neon { endpoint: String, url: String },
 }
 
+/// one shared HTTPS client using native-tls (ureq has no TLS backend unless one is given)
+fn agent() -> &'static ureq::Agent {
+    static A: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    A.get_or_init(|| {
+        let tls = native_tls::TlsConnector::new().expect("TLS setup");
+        ureq::AgentBuilder::new().tls_connector(std::sync::Arc::new(tls)).timeout(std::time::Duration::from_secs(20)).build()
+    })
+}
+
 fn neon(endpoint: &str, url: &str, query: &str, params: Vec<Value>) -> Result<Value, String> {
-    let r = ureq::post(endpoint).set("Neon-Connection-String", url).set("Neon-Raw-Text-Output", "true").set("Neon-Array-Mode", "false")
+    let r = agent().post(endpoint).set("Neon-Connection-String", url).set("Neon-Raw-Text-Output", "true").set("Neon-Array-Mode", "false")
         .timeout(Duration::from_secs(20)).send_json(json!({"query": query, "params": params}));
     match r {
         Ok(resp) => resp.into_json::<Value>().map_err(|e| e.to_string()),
