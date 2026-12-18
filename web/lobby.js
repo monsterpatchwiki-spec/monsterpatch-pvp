@@ -24,6 +24,13 @@ function loadTeams() {
   if (!TEAMS.length) TEAMS.push({ name: 'Team 1', squad: [] });
   ACTIVE = Math.min(+localStorage.getItem('mppvp_active') || 0, TEAMS.length - 1);
 }
+// the AI plays one of the top 100 4v4 teams from the no-spread-cut mini sim (not the RANDOM TEAM pool)
+let AI_TEAMS = null;
+async function aiTeam() {
+  if (!AI_TEAMS) AI_TEAMS = (await (await fetch('ai_teams.json')).json()).teams;
+  const t = AI_TEAMS[Math.floor(Math.random() * AI_TEAMS.length)];
+  return t.map(m => modelToSquad({ ...m, grades: {} })).filter(Boolean);
+}
 function saveTeams() {
   localStorage.setItem('mppvp_teams', JSON.stringify(TEAMS));
   localStorage.setItem('mppvp_active', String(ACTIVE));
@@ -250,7 +257,7 @@ $('btnJoin').onclick = async () => {
 };
 $('btnCopy').onclick = () => { navigator.clipboard.writeText($('shareLink').value); $('btnCopy').textContent = 'COPIED'; };
 $('btnAI').onclick = async () => {
-  try { enterRoom(await api('/api/create', { name: $('pname').value, team: teamOut(), vsai: true, aiTeam: randomTeam() })); }
+  try { enterRoom(await api('/api/create', { name: $('pname').value, team: teamOut(), vsai: true, aiTeam: await aiTeam() })); }
   catch (e) { lobbyMsg(e.message); }
 };
 
