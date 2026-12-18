@@ -236,7 +236,8 @@ table.board td.acts { display: flex; flex-wrap: wrap; gap: 4px; }
 .tb-stat .k { width: 30px; font-size: 11px; }
 .tb-stat select { flex: none; width: 48px !important; padding: 2px !important; }
 .tb-stat select option:disabled { color: #b5ada0; background: #e6e0d6; }
-.tb-stat select.full { border: 2px solid #d15c62 !important; background: #f6d4d4 !important; }
+.tb-stat select.open { border: 2px solid var(--green) !important; background: color-mix(in srgb, var(--green) 30%, var(--white)) !important; }
+.tb-stat select.full { border: 2px solid var(--red) !important; background: color-mix(in srgb, var(--red) 30%, var(--white)) !important; }
 .tb-sbar { flex: 1; height: 10px; border: 1px solid var(--black); background: var(--white); overflow: hidden; }
 .tb-sbar div { height: 100%; background: #d15c62; transition: width .2s; }
 .tb-stat .v { width: 34px; text-align: right; font-size: 11px; }
