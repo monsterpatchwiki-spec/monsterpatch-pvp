@@ -9,42 +9,148 @@
 <body>
 <header>
   <h1>MONSTERPATCH <span>PvP</span></h1>
+  <nav id="tabs">
+    <button data-tab="ranked">RANKED</button>
+    <button data-tab="friendly">FRIENDLY</button>
+    <button data-tab="practice">PRACTICE</button>
+    <button data-tab="builder">TEAM BUILDER</button>
+    <button data-tab="board">LEADERBOARD</button>
+    <button data-tab="admin" class="hidden" id="tabAdmin">ADMIN</button>
+  </nav>
+  <div id="acct"></div>
   <div id="roomTag" class="hidden"></div>
 </header>
 
 <!-- ============ LOBBY ============ -->
 <main id="lobby">
-  <section class="panel">
-    <h2>1. YOUR TEAM</h2>
-    <div class="row">
-      <label>Name <input id="pname" maxlength="24" placeholder="Player"></label>
+  <div id="lobbyMsg" class="msg"></div>
+
+  <section class="tab" id="tab-ranked">
+    <div class="panel">
+      <h2>RANKED</h2>
+      <div id="rankedOut">
+        <p>Ranked needs an account so your wins count on the leaderboard.</p>
+        <div class="row"><button class="btn big" data-goto="account">LOG IN / SIGN UP</button></div>
+      </div>
+      <div id="rankedIn" class="hidden">
+        <p id="rankedMe"></p>
+        <div class="row"><button class="btn big" id="btnQueue">FIND MATCH</button><button class="btn hidden" id="btnUnqueue">CANCEL</button></div>
+        <p id="queueInfo" class="note"></p>
+        <p class="note">You're matched with someone near your rating; the range widens the longer you wait. Each move has a 90 second clock, and running out loses the battle.</p>
+      </div>
     </div>
-    <div class="row">
-      <button class="btn" id="btnImport">IMPORT SQUAD FILE</button>
-      <button class="btn" id="btnPaste">PASTE SQUAD JSON</button>
-      <button class="btn alt" id="btnRandom">RANDOM TEAM</button>
-    </div>
-    <p class="note">Use EXPORT SQUAD in the team builder, then import the file here. Only fully evolved MoNs are in the battle data for now. Everyone battles at level 100.</p>
-    <textarea id="pasteBox" class="hidden" placeholder="Paste the squad JSON here, then press PASTE SQUAD JSON again"></textarea>
-    <div id="teamView" class="teamview"></div>
+    <div class="panel"><h2>YOUR TEAM</h2><div class="teampick"></div><div class="teamview"></div></div>
   </section>
 
-  <section class="panel">
-    <h2>2. PLAY</h2>
-    <div class="row">
-      <button class="btn big" id="btnCreate">CREATE ROOM</button>
-      <button class="btn big alt" id="btnAI">PLAY VS AI</button>
+  <section class="tab hidden" id="tab-friendly">
+    <div class="panel">
+      <h2>FRIENDLY BATTLE</h2>
+      <p class="note">Not rated. Make a room and send the code to a friend, or join theirs.</p>
+      <div class="row guestonly"><label>Name <input id="pname" maxlength="16" placeholder="Guest"></label></div>
+      <div class="row"><button class="btn big" id="btnCreate">CREATE ROOM</button></div>
+      <div class="row"><input id="joinCode" maxlength="5" placeholder="ROOM CODE" class="code"><button class="btn big" id="btnJoin">JOIN ROOM</button></div>
+      <div id="waitBox" class="hidden">
+        <p>Room code: <b id="waitCode" class="code"></b></p>
+        <p>Send this link to your opponent:</p>
+        <div class="row"><input id="shareLink" readonly><button class="btn" id="btnCopy">COPY</button></div>
+        <p class="note">Waiting for them to join…</p>
+      </div>
     </div>
-    <div class="row">
-      <input id="joinCode" maxlength="5" placeholder="ROOM CODE" class="code">
-      <button class="btn big" id="btnJoin">JOIN ROOM</button>
+    <div class="panel"><h2>YOUR TEAM</h2><div class="teampick"></div><div class="teamview"></div></div>
+  </section>
+
+  <section class="tab hidden" id="tab-practice">
+    <div class="panel">
+      <h2>PRACTICE VS AI</h2>
+      <p class="note">Battle the sim's AI with a random team. Not rated.</p>
+      <div class="row"><button class="btn big alt" id="btnAI">PLAY VS AI</button></div>
     </div>
-    <div id="lobbyMsg" class="msg"></div>
-    <div id="waitBox" class="hidden">
-      <p>Room code: <b id="waitCode" class="code"></b></p>
-      <p>Send this link to your opponent:</p>
-      <div class="row"><input id="shareLink" readonly><button class="btn" id="btnCopy">COPY</button></div>
-      <p class="note">Waiting for them to join…</p>
+    <div class="panel"><h2>YOUR TEAM</h2><div class="teampick"></div><div class="teamview"></div></div>
+  </section>
+
+  <section class="tab hidden" id="tab-builder">
+    <div class="panel wide">
+      <h2>TEAM BUILDER</h2>
+      <div class="row">
+        <select id="bTeams"></select>
+        <button class="btn" id="bNew">NEW TEAM</button>
+        <button class="btn" id="bRename">RENAME</button>
+        <button class="btn" id="bCopy">COPY</button>
+        <button class="btn danger" id="bDelete">DELETE</button>
+      </div>
+      <div class="row">
+        <button class="btn" id="btnImport">IMPORT FILE</button>
+        <button class="btn" id="btnPaste">PASTE JSON</button>
+        <button class="btn" id="bExport">EXPORT FILE</button>
+        <button class="btn alt" id="btnRandom">RANDOM TEAM</button>
+      </div>
+      <textarea id="pasteBox" class="hidden" placeholder="Paste a team builder squad JSON here, then press PASTE JSON again"></textarea>
+      <p class="note">Builds follow the game: the starting move, one pick from each level-up row, one starting passive (or one bred starting passive from another MoN), then choose 4 of the learned moves. Everyone battles at level 100.</p>
+      <div id="bCheck" class="msg"></div>
+      <div id="builder" class="builder"></div>
+    </div>
+  </section>
+
+  <section class="tab hidden" id="tab-board">
+    <div class="panel wide">
+      <h2>LEADERBOARD <span class="live">● LIVE</span></h2>
+      <p id="boardInfo" class="note"></p>
+      <table class="board"><thead><tr><th>#</th><th>Player</th><th>Rating</th><th>W</th><th>L</th><th>D</th></tr></thead><tbody id="boardBody"></tbody></table>
+    </div>
+  </section>
+
+  <section class="tab hidden" id="tab-account">
+    <div class="panel" id="acctOut">
+      <h2>LOG IN</h2>
+      <div class="form">
+        <input id="liName" placeholder="Username or email" autocomplete="username">
+        <input id="liPass" type="password" placeholder="Password" autocomplete="current-password">
+        <button class="btn big" id="btnLogin">LOG IN</button>
+        <a href="#" id="lnkForgot">Forgot password?</a>
+      </div>
+      <div class="form hidden" id="forgotBox">
+        <input id="fgEmail" type="email" placeholder="Your account's email" autocomplete="email">
+        <button class="btn" id="btnForgot">EMAIL ME A RESET LINK</button>
+      </div>
+    </div>
+    <div class="panel" id="acctOut2">
+      <h2>SIGN UP</h2>
+      <div class="form">
+        <input id="suName" maxlength="16" placeholder="Username (3-16 letters, numbers, _)" autocomplete="username">
+        <input id="suEmail" type="email" placeholder="Email (for password resets)" autocomplete="email">
+        <input id="suPass" type="password" placeholder="Password (8+ characters)" autocomplete="new-password">
+        <button class="btn big" id="btnSignup">CREATE ACCOUNT</button>
+      </div>
+    </div>
+    <div class="panel hidden" id="acctIn">
+      <h2>YOUR ACCOUNT</h2>
+      <p id="acctInfo"></p>
+      <h3>Change password</h3>
+      <div class="form">
+        <input id="cpOld" type="password" placeholder="Current password" autocomplete="current-password">
+        <input id="cpNew" type="password" placeholder="New password (8+ characters)" autocomplete="new-password">
+        <button class="btn" id="btnChangePw">CHANGE PASSWORD</button>
+      </div>
+      <div class="row"><button class="btn danger" id="btnLogout">LOG OUT</button></div>
+    </div>
+    <div class="panel hidden" id="resetBox">
+      <h2>SET A NEW PASSWORD</h2>
+      <div class="form">
+        <input id="rsPass" type="password" placeholder="New password (8+ characters)" autocomplete="new-password">
+        <button class="btn big" id="btnReset">SAVE PASSWORD</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="tab hidden" id="tab-admin">
+    <div class="panel wide">
+      <h2>ADMIN</h2>
+      <div class="row"><input id="adQ" placeholder="Search name, email or IP"><button class="btn" id="adSearch">SEARCH</button></div>
+      <table class="board"><thead><tr><th>Player</th><th>Email</th><th>Rating</th><th>W-L-D</th><th>Last IP</th><th>Status</th><th></th></tr></thead><tbody id="adUsers"></tbody></table>
+      <h3 id="adMatchTitle">Recent ranked matches</h3>
+      <table class="board"><thead><tr><th>#</th><th>When</th><th>Side 1</th><th>Side 2</th><th>Result</th><th>Rating</th><th></th></tr></thead><tbody id="adMatches"></tbody></table>
+      <h3>Admin log</h3>
+      <div id="adLog" class="note"></div>
     </div>
   </section>
 </main>
@@ -73,6 +179,7 @@
     <div class="hudzone"><div id="hudMe" class="hudside"></div><div id="hudFoe" class="hudside"></div></div>
   <div id="actions" class="actions">
       <div id="actTitle" class="act-title">Waiting…</div>
+      <div id="clock" class="clock"></div>
       <div id="moves" class="moves"></div>
       <div class="row">
         <button class="btn hidden" id="btnCancel">CANCEL TARGET</button>
@@ -90,5 +197,7 @@
 </main>
 
 <script src="app.js"></script>
+<script src="builder.js"></script>
+<script src="lobby.js"></script>
 </body>
 </html>

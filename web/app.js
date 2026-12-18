@@ -20,15 +20,21 @@ let busy = false;
 let need = null;          // move request from the server (latest)
 let seen = 0, ver = 0, over = null, players = [null, null];
 let pickMove = null;
+let ranked = false, clock = null, result = null, endHow = '';
 
 // ------------------------------------------------------------------ helpers
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // catching up (page reload / many queued events): skip the waits
 const wait = ms => sleep(queue.length > 6 ? 0 : ms);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-async function api(path, body) {
-  const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
-  const j = await r.json();
+// every POST carries X-MP (the server refuses POSTs without it: CSRF guard); room calls carry the room token in a header
+async function api(path, body, roomToken) {
+  const headers = { 'X-MP': '1' };
+  if (body) headers['Content-Type'] = 'application/json';
+  if (roomToken) headers['X-Room-Token'] = roomToken;
+  const r = await fetch(path, body ? { method: 'POST', headers, body: JSON.stringify(body), credentials: 'same-origin' } : { headers, credentials: 'same-origin' });
+  let j;
+  try { j = await r.json(); } catch { throw new Error(`server error (${r.status})`); }
   if (j.error) throw new Error(j.error);
   return j;
 }
@@ -45,111 +51,6 @@ function showTip(e, html) { const t = $('tip'); t.innerHTML = html; t.classList.
 function hideTip() { $('tip').classList.add('hidden'); }
 document.addEventListener('mousemove', e => { const el = e.target.closest('[data-tip]'); if (el) showTip(e, el.dataset.tip); else hideTip(); });
 
-// ------------------------------------------------------------------ lobby
-function entryOf(slot) {
-  if (!DEX || !slot.mon) return null;
-  const name = slot.mon.replace(/^\S*\d\S*\s+/, '').trim();
-  const key = slot.sparkle ? `${name} (Sparkly)` : name;
-  return DEX.entries.find(e => e.key === key) || null;
-}
-function renderTeam() {
-  const v = $('teamView');
-  if (!team || !team.length) { v.innerHTML = '<p class="note">No team loaded yet.</p>'; return; }
-  v.innerHTML = team.filter(s => s.mon).map((s, i) => {
-    const e = entryOf(s);
-    const sprite = e ? e.sprite : '';
-    const slotSel = `<select data-i="${i}" class="slotSel">${[1, 2, 3, 4].map(x => `<option value="${x}" ${(s.slot || DEFAULT_SLOTS[i]) == x ? 'selected' : ''}>${SLOT_NAME[x]}</option>`).join('')}</select>`;
-    return `<div class="tcard" style="order:${s.slot || DEFAULT_SLOTS[i]}"><div><img src="${sprite}" alt=""></div><div>
-      <b>${esc(e ? e.key : s.mon)}</b> <span class="houses">${e ? houseIcons(e.houses) : ''}</span>${e ? '' : ' <span class="msg">not in battle data</span>'}
-      <div class="chips">${(s.moves || []).filter(Boolean).map(m => `<span class="chip" data-tip="${esc(moveInfo(m))}">${esc(m)}</span>`).join('')}</div>
-      <div class="chips">${(s.passives || []).filter(Boolean).map(p => `<span class="chip" data-tip="${esc(passiveInfo(p))}">${esc(p)}</span>`).join('')}</div>
-      <div class="chips">${s.item ? `<span class="chip" data-tip="${esc(itemInfo(s.item))}">🎒 ${esc(s.item)}</span>` : ''}${s.vibe && !s.vibe.startsWith('BST') ? `<span class="chip">${esc(s.vibe)}</span>` : ''}</div>
-      <div class="row">Position ${slotSel}</div></div></div>`;
-  }).join('');
-  v.querySelectorAll('.slotSel').forEach(sel => sel.onchange = () => {
-    const i = +sel.dataset.i, x = +sel.value;
-    const live = team.filter(s => s.mon);
-    const cur = live.map((s, k) => s.slot || DEFAULT_SLOTS[k]);
-    const other = cur.indexOf(x);
-    if (other >= 0 && other !== i) live[other].slot = cur[i];
-    live[i].slot = x;
-    saveTeam(); renderTeam();
-  });
-}
-function saveTeam() { localStorage.setItem('mppvp_team', JSON.stringify(team)); }
-function pick(a) { return a[Math.floor(Math.random() * a.length)]; }
-function randomMon(e) {
-  const g = e.growth;
-  const passives = [pick(g.startPassives)];
-  const growth = { HP: 0, ATK: 0, MAG: 0, DEF: 0, RES: 0, SPD: 0 };
-  const pool = [g.startingMove];
-  for (const r of g.rows) {
-    const opts = r.secret ? [...r.options, r.secret] : r.options;
-    if (r.kind === 'passive') passives.push(pick(opts));
-    else if (r.kind === 'stat') growth[pick(r.options)]++;
-    else pool.push(...opts);
-  }
-  const uniq = [...new Set(pool)];
-  const dmg = uniq.filter(m => DEX.moves[m] && DEX.moves[m].type === 'Damage').sort(() => Math.random() - .5);
-  const rest = uniq.filter(m => !dmg.includes(m)).sort(() => Math.random() - .5);
-  const moves = [...dmg.slice(0, 3), ...rest.slice(0, 1)];
-  for (const m of [...dmg.slice(3), ...rest.slice(1)]) if (moves.length < 4) moves.push(m);
-  const items = Object.entries(DEX.items).filter(([k, v]) => v.category === 'combat').map(([k]) => k);
-  const vibe = pick(DEX.vibes);
-  const stats = {};
-  STATS.forEach(s => stats[s] = { grade: 'S', growth: String(growth[s]) });
-  return { nickname: '', level: 100, sparkle: e.sparkly, mon: e.builderName, item: pick(items), vibe: `${vibe.name} (${vibe.up}+/${vibe.down}-)`, moves, passives: [...new Set(passives)], stats };
-}
-function randomTeam() {
-  const es = [...DEX.entries].sort(() => Math.random() - .5).slice(0, 4);
-  return es.map(randomMon);
-}
-
-function lobbyMsg(t) { $('lobbyMsg').textContent = t || ''; }
-$('btnImport').onclick = () => {
-  const inp = document.createElement('input');
-  inp.type = 'file'; inp.accept = 'application/json,.json';
-  inp.onchange = () => { const f = inp.files[0]; if (!f) return; f.text().then(t => loadSquadText(t)); };
-  inp.click();
-};
-$('btnPaste').onclick = () => {
-  const b = $('pasteBox');
-  if (b.classList.contains('hidden')) { b.classList.remove('hidden'); b.focus(); return; }
-  if (b.value.trim()) loadSquadText(b.value);
-  b.classList.add('hidden');
-};
-function loadSquadText(t) {
-  try { const s = JSON.parse(t); if (!Array.isArray(s)) throw 0; team = s; saveTeam(); renderTeam(); lobbyMsg(''); }
-  catch { lobbyMsg('That is not a team builder squad file.'); }
-}
-$('btnRandom').onclick = () => { team = randomTeam(); saveTeam(); renderTeam(); };
-$('pname').value = localStorage.getItem('mppvp_name') || '';
-$('pname').oninput = () => localStorage.setItem('mppvp_name', $('pname').value);
-function teamOut() { return (team || []).filter(s => s.mon).map((s, i) => ({ ...s, slot: s.slot || DEFAULT_SLOTS[i] })); }
-
-$('btnCreate').onclick = async () => {
-  try {
-    const r = await api('/api/create', { name: $('pname').value || 'Player 1', team: teamOut() });
-    enterRoom(r);
-    $('waitBox').classList.remove('hidden');
-    $('waitCode').textContent = r.room;
-    $('shareLink').value = `${location.origin}${location.pathname}?room=${r.room}`;
-  } catch (e) { lobbyMsg(e.message); }
-};
-$('btnAI').onclick = async () => {
-  try { enterRoom(await api('/api/create', { name: $('pname').value || 'Player 1', team: teamOut(), vsai: true, aiTeam: randomTeam() })); }
-  catch (e) { lobbyMsg(e.message); }
-};
-$('btnJoin').onclick = async () => {
-  try { enterRoom(await api('/api/join', { room: $('joinCode').value.trim().toUpperCase(), name: $('pname').value || 'Player 2', team: teamOut() })); }
-  catch (e) { lobbyMsg(e.message); }
-};
-$('btnCopy').onclick = () => { navigator.clipboard.writeText($('shareLink').value); $('btnCopy').textContent = 'COPIED'; };
-// leaving a finished battle: forget the saved session first, or boot would resume straight back into the room
-$('btnLobby').onclick = () => { sessionStorage.removeItem('mppvp_sess'); location.href = location.pathname; };
-$('btnForfeit').onclick = async () => { if (sess && confirm('Forfeit this battle?')) await api('/api/forfeit', { room: sess.room, token: sess.token }).catch(() => { }); };
-$('btnCancel').onclick = () => { pickMove = null; renderActions(); };
-
 function enterRoom(r) {
   sess = { room: r.room, token: r.token, side: r.side };
   sessionStorage.setItem('mppvp_sess', JSON.stringify(sess));
@@ -162,9 +63,9 @@ function enterRoom(r) {
 async function poll() {
   while (sess) {
     let r;
-    try { r = await api(`/api/state?room=${sess.room}&token=${sess.token}&v=${ver}&since=${seen}`); }
-    catch (e) { if (/no such room|not a player/.test(e.message)) { sessionStorage.removeItem('mppvp_sess'); lobbyMsg('That room is gone.'); sess = null; return; } await sleep(1500); continue; }
-    ver = r.v; players = r.players; over = r.over;
+    try { r = await api(`/api/state?room=${encodeURIComponent(sess.room)}&v=${ver}&since=${seen}`, null, sess.token); }
+    catch (e) { if (/no such room|not a player/.test(e.message)) { sessionStorage.removeItem('mppvp_sess'); $('roomTag').classList.add('hidden'); lobbyMsg('That battle has ended or the server restarted.'); sess = null; return; } await sleep(1500); continue; }
+    ver = r.v; players = r.players; over = r.over; ranked = r.ranked; clock = r.clock ? { side: r.clock.side, until: Date.now() + r.clock.ms } : null; result = r.result; endHow = r.how;
     if (r.started && $('battle').classList.contains('hidden')) showBattle();
     if (r.events.length) { seen += r.events.length; queue.push(...r.events); }
     need = r.need;
@@ -433,7 +334,9 @@ async function runQueue() {
       renderState(next);
       setActive(-1);
       const txt = info.winner === -1 ? 'Draw!' : info.winner === me() ? 'You win!' : 'You lose!';
-      logLine((info.forfeit != null ? (info.forfeit === me() ? 'You forfeited. ' : 'Your opponent forfeited. ') : '') + txt, 'end');
+      const why = { forfeit: ['You forfeited. ', 'Your opponent forfeited. '], timeout: ['You ran out of time. ', 'Your opponent ran out of time. '],
+                    banned: ['', 'Your opponent was removed. '] }[info.how || 'forfeit'];
+      logLine((info.forfeit != null && why ? why[info.forfeit === me() ? 0 : 1] : '') + txt, 'end');
       await banner(txt, 2500);
       $('banner').textContent = txt; $('banner').classList.add('show');
     }
@@ -454,7 +357,9 @@ function renderActions() {
   document.querySelectorAll('.mon, .hud').forEach(e => e.classList.remove('targetable'));
   clearMults();
   $('btnCancel').classList.toggle('hidden', !pickMove);
-  if (over != null && !busy) { title.textContent = 'Battle over.'; mv.innerHTML = ''; $('btnForfeit').classList.add('hidden'); $('btnLobby').classList.remove('hidden'); return; }
+  if (over != null && !busy) {
+    const d = result && result.delta ? Math.round(result.delta[me()]) : null;
+    title.textContent = 'Battle over.' + (d != null ? ` Rating ${d >= 0 ? '+' : ''}${d}.` : (ranked ? ' Saving the result…' : '')); mv.innerHTML = ''; $('btnForfeit').classList.add('hidden'); $('btnLobby').classList.remove('hidden'); return; }
   if (busy || !need || !state) { title.textContent = busy ? '…' : 'Waiting…'; mv.innerHTML = ''; renderOrder(); return; }
   renderOrder();
   setActive(need.actor);
@@ -526,18 +431,17 @@ function onMonClick(i) { if (pickMove && pickMove.targets.includes(i)) send(pick
 async function send(idx, target) {
   pickMove = null;
   const n = need; need = null; renderActions();
-  try { await api('/api/act', { room: sess.room, token: sess.token, move: idx, target }); }
+  try { await api('/api/act', { room: sess.room, move: idx, target }, sess.token); }
   catch (e) { need = n; renderActions(); $('actTitle').textContent = e.message; }
 }
 
-// ------------------------------------------------------------------ boot
-(async function boot() {
-  DEX = await api('/api/dex');
-  FX = await fetch('fx/fx.json').then(r => r.json()).catch(() => ({}));
-  MONS = await fetch('mons/mons.json').then(r => r.json()).catch(() => ({}));
-  const q = new URLSearchParams(location.search);
-  if (q.get('room')) $('joinCode').value = q.get('room').toUpperCase();
-  renderTeam();
-  const s = JSON.parse(sessionStorage.getItem('mppvp_sess') || 'null');
-  if (s && !q.get('room')) { sess = s; $('roomTag').textContent = `ROOM ${s.room}`; $('roomTag').classList.remove('hidden'); poll(); }
-})();
+
+// ranked turn clock (the server's deadline; running out loses the battle)
+setInterval(() => {
+  const c = $('clock');
+  if (!c) return;
+  if (!clock || over != null || !sess) { c.textContent = ''; return; }
+  const s = Math.max(0, Math.ceil((clock.until - Date.now()) / 1000));
+  c.textContent = `${clock.side === me() ? 'Your' : "Opponent's"} time: ${s}s`;
+  c.classList.toggle('low', s <= 15 && clock.side === me());
+}, 250);

@@ -2,3 +2,6 @@ target/
 target_*/
 dist/
 .claude/
+data/local_db.json*
+server.log
+Cargo.toml.bak

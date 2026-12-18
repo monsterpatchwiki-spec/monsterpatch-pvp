@@ -1,0 +1,493 @@
+//! Accounts, sessions, ratings, matches and admin data.
+//!
+//! Everything lives in memory (one Mutex) and every change is also written to storage by a background
+//! writer thread, so requests never wait on the network:
+//!   - DATABASE_URL set (a Neon Postgres connection string): Neon's HTTPS SQL endpoint
+//!   - otherwise: a local JSON file (data/local_db.json), for running on your own PC
+//! Passwords are hashed with Argon2id. Session and reset tokens are random 256-bit values; only their
+//! SHA-256 hash is stored, so a copy of the database can't be used to log in.
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub const START_RATING: f64 = 1000.0;
+pub const SESSION_DAYS: i64 = 30;
+const RESET_MINUTES: i64 = 60;
+
+#[derive(Clone, Debug)]
+pub struct User {
+    pub id: i64,
+    pub name: String,
+    pub email: String,
+    pub pw: String,
+    pub rating: f64,
+    pub wins: i64,
+    pub losses: i64,
+    pub draws: i64,
+    pub banned: bool,
+    pub ban_reason: String,
+    pub created: i64,
+    pub last_ip: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Match {
+    pub id: i64,
+    pub p: [i64; 2],
+    /// 0 / 1 = that side won, -1 = draw
+    pub winner: i32,
+    pub delta: [f64; 2],
+    pub at: i64,
+    pub voided: bool,
+    /// how it ended: "ko", "forfeit", "timeout", "draw"
+    pub how: String,
+}
+
+#[derive(Default)]
+pub struct Db {
+    pub users: HashMap<i64, User>,
+    /// token hash -> (user id, expiry unix seconds)
+    pub sessions: HashMap<String, (i64, i64)>,
+    pub resets: HashMap<String, (i64, i64)>,
+    pub matches: Vec<Match>,
+    pub banned_ips: HashSet<String>,
+    pub next_uid: i64,
+    pub next_mid: i64,
+    /// bumped whenever the leaderboard could have changed (long-poll)
+    pub version: u64,
+}
+
+impl Db {
+    pub fn by_name(&self, name: &str) -> Option<&User> {
+        let n = name.to_lowercase();
+        self.users.values().find(|u| u.name.to_lowercase() == n)
+    }
+    pub fn by_email(&self, email: &str) -> Option<&User> {
+        let n = email.to_lowercase();
+        self.users.values().find(|u| u.email == n)
+    }
+    pub fn session_user(&self, token: &str) -> Option<&User> {
+        let (uid, exp) = self.sessions.get(&hash_token(token))?;
+        if *exp < now() {
+            return None;
+        }
+        self.users.get(uid).filter(|u| !u.banned)
+    }
+}
+
+pub enum Op {
+    User(User),
+    Session(String, i64, i64),
+    DelSession(String),
+    Reset(String, i64, i64),
+    DelReset(String),
+    Match(Match),
+    BanIp(String),
+    UnbanIp(String),
+    AdminLog(String, String, String),
+}
+
+pub struct Store {
+    pub db: Mutex<Db>,
+    pub cv: Condvar,
+    tx: Mutex<Sender<Op>>,
+}
+
+static STORE: OnceLock<Store> = OnceLock::new();
+pub fn store() -> &'static Store {
+    STORE.get().expect("accounts::init")
+}
+
+pub fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64
+}
+
+pub fn random_hex(bytes: usize) -> String {
+    let mut b = vec![0u8; bytes];
+    getrandom::getrandom(&mut b).expect("OS random");
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+pub fn hash_token(t: &str) -> String {
+    Sha256::digest(t.as_bytes()).iter().map(|x| format!("{x:02x}")).collect()
+}
+
+// ------------------------------------------------------------------ passwords
+/// Argon2id is deliberately slow and memory hungry; at most 2 hashes run at once and a long queue is
+/// refused, so a flood of logins can't exhaust the (tiny) server.
+/// (running, waiting)
+static HASHING: Mutex<(u32, u32)> = Mutex::new((0, 0));
+static HASH_CV: Condvar = Condvar::new();
+
+fn with_hash_slot<T>(f: impl FnOnce() -> T) -> Result<T, String> {
+    let busy = || Err("the server is busy, try again in a moment".to_string());
+    {
+        let mut st = HASHING.lock().unwrap();
+        if st.1 >= 8 {
+            return busy();
+        }
+        st.1 += 1;
+        let start = Instant::now();
+        while st.0 >= 2 {
+            let left = Duration::from_secs(10).saturating_sub(start.elapsed());
+            if left.is_zero() {
+                st.1 -= 1;
+                return busy();
+            }
+            st = HASH_CV.wait_timeout(st, left).unwrap().0;
+        }
+        st.1 -= 1;
+        st.0 += 1;
+    }
+    let r = f();
+    HASHING.lock().unwrap().0 -= 1;
+    HASH_CV.notify_one();
+    Ok(r)
+}
+
+pub fn hash_password(pw: &str) -> Result<String, String> {
+    use argon2::password_hash::{PasswordHasher, SaltString};
+    let mut salt = [0u8; 16];
+    getrandom::getrandom(&mut salt).map_err(|e| e.to_string())?;
+    let salt = SaltString::encode_b64(&salt).map_err(|e| e.to_string())?;
+    with_hash_slot(|| argon2::Argon2::default().hash_password(pw.as_bytes(), &salt).map(|h| h.to_string()).map_err(|e| e.to_string()))?
+}
+
+pub fn check_password(pw: &str, stored: &str) -> Result<bool, String> {
+    use argon2::password_hash::{PasswordHash, PasswordVerifier};
+    let Ok(h) = PasswordHash::new(stored) else { return Ok(false) };
+    with_hash_slot(|| argon2::Argon2::default().verify_password(pw.as_bytes(), &h).is_ok())
+}
+
+/// a valid hash to compare against when the account doesn't exist, so a wrong username takes as long
+/// as a wrong password (no timing hint about which accounts exist)
+pub fn dummy_hash() -> &'static str {
+    static D: OnceLock<String> = OnceLock::new();
+    D.get_or_init(|| hash_password(&random_hex(16)).unwrap_or_default())
+}
+
+pub fn valid_name(n: &str) -> Result<(), String> {
+    if !(3..=16).contains(&n.chars().count()) || !n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err("usernames are 3-16 letters, numbers or _".into());
+    }
+    Ok(())
+}
+pub fn valid_email(e: &str) -> Result<(), String> {
+    let ok = e.len() <= 254 && !e.contains(char::is_whitespace) && e.split_once('@').is_some_and(|(a, d)| !a.is_empty() && d.contains('.') && !d.starts_with('.') && !d.ends_with('.') && !d.contains('@'));
+    if ok { Ok(()) } else { Err("that email address doesn't look right".into()) }
+}
+pub fn valid_password(p: &str) -> Result<(), String> {
+    if p.chars().count() < 8 || p.len() > 128 {
+        return Err("passwords are 8-128 characters".into());
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------ rate limiting
+static LIMITS: Mutex<Option<HashMap<String, (u32, Instant)>>> = Mutex::new(None);
+
+/// true if `key` has already been used `max` times in the last `window` seconds (and counts this use)
+pub fn limited(key: &str, max: u32, window: u64) -> bool {
+    let mut g = LIMITS.lock().unwrap_or_else(|e| e.into_inner());
+    let m = g.get_or_insert_with(HashMap::new);
+    if m.len() > 50_000 {
+        m.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(3600));
+    }
+    let e = m.entry(key.to_string()).or_insert((0, Instant::now()));
+    if e.1.elapsed() > Duration::from_secs(window) {
+        *e = (0, Instant::now());
+    }
+    e.0 += 1;
+    e.0 > max
+}
+
+// ------------------------------------------------------------------ ratings
+/// Elo, K = 32. Returns the rating change for each side.
+pub fn elo(r: [f64; 2], winner: i32) -> [f64; 2] {
+    let e0 = 1.0 / (1.0 + 10f64.powf((r[1] - r[0]) / 400.0));
+    let s0 = match winner { 0 => 1.0, 1 => 0.0, _ => 0.5 };
+    let d = 32.0 * (s0 - e0);
+    [d, -d]
+}
+
+pub fn record_match(db: &mut Db, p: [i64; 2], winner: i32, how: &str) -> Match {
+    let r = [db.users[&p[0]].rating, db.users[&p[1]].rating];
+    let delta = elo(r, winner);
+    for s in 0..2 {
+        let u = db.users.get_mut(&p[s]).unwrap();
+        u.rating += delta[s];
+        match winner { -1 => u.draws += 1, w if w == s as i32 => u.wins += 1, _ => u.losses += 1 }
+        send(Op::User(u.clone()));
+    }
+    db.next_mid += 1;
+    let m = Match { id: db.next_mid, p, winner, delta, at: now(), voided: false, how: how.to_string() };
+    db.matches.push(m.clone());
+    send(Op::Match(m.clone()));
+    db.version += 1;
+    m
+}
+
+/// undo a match's rating change and record (admin)
+pub fn void_match(db: &mut Db, id: i64) -> Result<(), String> {
+    let Some(m) = db.matches.iter_mut().find(|m| m.id == id) else { return Err("no match with that id".into()) };
+    if m.voided {
+        return Err("that match is already voided".into());
+    }
+    m.voided = true;
+    let m = m.clone();
+    for s in 0..2 {
+        if let Some(u) = db.users.get_mut(&m.p[s]) {
+            u.rating -= m.delta[s];
+            match m.winner { -1 => u.draws -= 1, w if w == s as i32 => u.wins -= 1, _ => u.losses -= 1 }
+            send(Op::User(u.clone()));
+        }
+    }
+    send(Op::Match(m));
+    db.version += 1;
+    Ok(())
+}
+
+pub fn send(op: Op) {
+    let _ = store().tx.lock().unwrap_or_else(|e| e.into_inner()).send(op);
+}
+
+pub fn new_session(db: &mut Db, uid: i64) -> String {
+    let token = random_hex(32);
+    let exp = now() + SESSION_DAYS * 86400;
+    let h = hash_token(&token);
+    db.sessions.insert(h.clone(), (uid, exp));
+    send(Op::Session(h, uid, exp));
+    token
+}
+pub fn end_sessions_of(db: &mut Db, uid: i64) {
+    let gone: Vec<String> = db.sessions.iter().filter(|(_, (u, _))| *u == uid).map(|(h, _)| h.clone()).collect();
+    for h in gone {
+        db.sessions.remove(&h);
+        send(Op::DelSession(h));
+    }
+}
+pub fn new_reset(db: &mut Db, uid: i64) -> String {
+    let token = random_hex(32);
+    let h = hash_token(&token);
+    db.resets.retain(|_, (u, e)| *u != uid && *e > now());
+    db.resets.insert(h.clone(), (uid, now() + RESET_MINUTES * 60));
+    send(Op::Reset(h, uid, now() + RESET_MINUTES * 60));
+    token
+}
+
+// ------------------------------------------------------------------ email (password resets)
+/// Brevo's free email API (300 emails a day). Needs BREVO_API_KEY and MAIL_FROM (a sender address
+/// verified in Brevo). Without them, password reset says it isn't set up.
+pub fn mail_ready() -> bool {
+    std::env::var("BREVO_API_KEY").is_ok_and(|k| !k.is_empty()) && std::env::var("MAIL_FROM").is_ok_and(|k| !k.is_empty())
+}
+pub fn send_mail(to: &str, subject: &str, text: &str) {
+    let (Ok(key), Ok(from)) = (std::env::var("BREVO_API_KEY"), std::env::var("MAIL_FROM")) else { return };
+    let body = json!({"sender": {"name": "Monsterpatch PvP", "email": from}, "to": [{"email": to}], "subject": subject, "textContent": text});
+    let r = ureq::post("https://api.brevo.com/v3/smtp/email").set("api-key", &key).set("accept", "application/json")
+        .timeout(Duration::from_secs(15)).send_json(body);
+    if let Err(e) = r {
+        eprintln!("email failed: {e}");
+    }
+}
+
+// ------------------------------------------------------------------ storage
+enum Backend {
+    Local(String),
+    Neon { endpoint: String, url: String },
+}
+
+fn neon(endpoint: &str, url: &str, query: &str, params: Vec<Value>) -> Result<Value, String> {
+    let r = ureq::post(endpoint).set("Neon-Connection-String", url).set("Neon-Raw-Text-Output", "true").set("Neon-Array-Mode", "false")
+        .timeout(Duration::from_secs(20)).send_json(json!({"query": query, "params": params}));
+    match r {
+        Ok(resp) => resp.into_json::<Value>().map_err(|e| e.to_string()),
+        Err(ureq::Error::Status(c, resp)) => Err(format!("{c}: {}", resp.into_string().unwrap_or_default())),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Neon returns every value as text (raw text output); these read them back
+fn vi(v: &Value) -> i64 {
+    v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).unwrap_or(0)
+}
+fn vf(v: &Value) -> f64 {
+    v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).unwrap_or(0.0)
+}
+fn vb(v: &Value) -> bool {
+    v.as_bool().unwrap_or_else(|| matches!(v.as_str(), Some("t") | Some("true")))
+}
+fn vs(v: &Value) -> String {
+    v.as_str().unwrap_or("").to_string()
+}
+
+fn user_json(u: &User) -> Value {
+    json!({"id": u.id, "name": u.name, "email": u.email, "pw": u.pw, "rating": u.rating, "wins": u.wins, "losses": u.losses,
+           "draws": u.draws, "banned": u.banned, "ban_reason": u.ban_reason, "created": u.created, "last_ip": u.last_ip})
+}
+fn user_from(v: &Value) -> User {
+    User { id: vi(&v["id"]), name: vs(&v["name"]), email: vs(&v["email"]), pw: vs(&v["pw"]), rating: vf(&v["rating"]),
+           wins: vi(&v["wins"]), losses: vi(&v["losses"]), draws: vi(&v["draws"]), banned: vb(&v["banned"]),
+           ban_reason: vs(&v["ban_reason"]), created: vi(&v["created"]), last_ip: vs(&v["last_ip"]) }
+}
+fn match_json(m: &Match) -> Value {
+    json!({"id": m.id, "p0": m.p[0], "p1": m.p[1], "winner": m.winner, "d0": m.delta[0], "d1": m.delta[1], "at": m.at, "voided": m.voided, "how": m.how})
+}
+fn match_from(v: &Value) -> Match {
+    Match { id: vi(&v["id"]), p: [vi(&v["p0"]), vi(&v["p1"])], winner: vi(&v["winner"]) as i32, delta: [vf(&v["d0"]), vf(&v["d1"])],
+            at: vi(&v["at"]), voided: vb(&v["voided"]), how: vs(&v["how"]) }
+}
+
+const SCHEMA: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS users (id BIGINT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, pw TEXT NOT NULL, rating DOUBLE PRECISION NOT NULL, wins BIGINT NOT NULL, losses BIGINT NOT NULL, draws BIGINT NOT NULL, banned BOOLEAN NOT NULL, ban_reason TEXT NOT NULL, created BIGINT NOT NULL, last_ip TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, uid BIGINT NOT NULL, expires BIGINT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS resets (hash TEXT PRIMARY KEY, uid BIGINT NOT NULL, expires BIGINT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS matches (id BIGINT PRIMARY KEY, p0 BIGINT NOT NULL, p1 BIGINT NOT NULL, winner INT NOT NULL, d0 DOUBLE PRECISION NOT NULL, d1 DOUBLE PRECISION NOT NULL, at BIGINT NOT NULL, voided BOOLEAN NOT NULL, how TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS banned_ips (ip TEXT PRIMARY KEY)",
+    "CREATE TABLE IF NOT EXISTS admin_log (at BIGINT NOT NULL, admin TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL)",
+];
+
+fn op_sql(op: &Op) -> (&'static str, Vec<Value>) {
+    match op {
+        Op::User(u) => ("INSERT INTO users (id,name,email,pw,rating,wins,losses,draws,banned,ban_reason,created,last_ip) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT (id) DO UPDATE SET name=$2,email=$3,pw=$4,rating=$5,wins=$6,losses=$7,draws=$8,banned=$9,ban_reason=$10,last_ip=$12",
+                        vec![json!(u.id), json!(u.name), json!(u.email), json!(u.pw), json!(u.rating), json!(u.wins), json!(u.losses), json!(u.draws), json!(u.banned), json!(u.ban_reason), json!(u.created), json!(u.last_ip)]),
+        Op::Session(h, u, e) => ("INSERT INTO sessions (hash,uid,expires) VALUES ($1,$2,$3) ON CONFLICT (hash) DO NOTHING", vec![json!(h), json!(u), json!(e)]),
+        Op::DelSession(h) => ("DELETE FROM sessions WHERE hash=$1", vec![json!(h)]),
+        Op::Reset(h, u, e) => ("INSERT INTO resets (hash,uid,expires) VALUES ($1,$2,$3) ON CONFLICT (hash) DO NOTHING", vec![json!(h), json!(u), json!(e)]),
+        Op::DelReset(h) => ("DELETE FROM resets WHERE hash=$1", vec![json!(h)]),
+        Op::Match(m) => ("INSERT INTO matches (id,p0,p1,winner,d0,d1,at,voided,how) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (id) DO UPDATE SET voided=$8",
+                         vec![json!(m.id), json!(m.p[0]), json!(m.p[1]), json!(m.winner), json!(m.delta[0]), json!(m.delta[1]), json!(m.at), json!(m.voided), json!(m.how)]),
+        Op::BanIp(ip) => ("INSERT INTO banned_ips (ip) VALUES ($1) ON CONFLICT DO NOTHING", vec![json!(ip)]),
+        Op::UnbanIp(ip) => ("DELETE FROM banned_ips WHERE ip=$1", vec![json!(ip)]),
+        Op::AdminLog(a, act, d) => ("INSERT INTO admin_log (at,admin,action,detail) VALUES ($1,$2,$3,$4)", vec![json!(now()), json!(a), json!(act), json!(d)]),
+    }
+}
+
+fn local_snapshot(db: &Db, log: &[Value]) -> Value {
+    json!({
+        "users": db.users.values().map(user_json).collect::<Vec<_>>(),
+        "sessions": db.sessions.iter().map(|(h, (u, e))| json!([h, u, e])).collect::<Vec<_>>(),
+        "resets": db.resets.iter().map(|(h, (u, e))| json!([h, u, e])).collect::<Vec<_>>(),
+        "matches": db.matches.iter().map(match_json).collect::<Vec<_>>(),
+        "banned_ips": db.banned_ips.iter().collect::<Vec<_>>(),
+        "admin_log": log,
+    })
+}
+
+pub fn init(data_dir: &std::path::Path) {
+    let backend = match std::env::var("DATABASE_URL") {
+        Ok(url) if !url.is_empty() => {
+            // postgresql://user:pass@HOST/db?sslmode=require -> https://HOST/sql
+            let host = url.split_once("://").map(|x| x.1).unwrap_or("").rsplit_once('@').map(|x| x.1).unwrap_or("")
+                .split(['/', '?', ':']).next().unwrap_or("").to_string();
+            if host.is_empty() {
+                panic!("DATABASE_URL doesn't look like a postgres connection string");
+            }
+            Backend::Neon { endpoint: format!("https://{host}/sql"), url }
+        }
+        _ => Backend::Local(data_dir.join("local_db.json").to_string_lossy().into_owned()),
+    };
+    let mut db = Db::default();
+    let mut log: Vec<Value> = Vec::new();
+    match &backend {
+        Backend::Neon { endpoint, url } => {
+            for q in SCHEMA {
+                neon(endpoint, url, q, vec![]).unwrap_or_else(|e| panic!("database setup failed: {e}"));
+            }
+            let rows = |q: &str| neon(endpoint, url, q, vec![]).unwrap_or_else(|e| panic!("database read failed: {e}"))["rows"].as_array().cloned().unwrap_or_default();
+            for r in rows("SELECT * FROM users") {
+                let u = user_from(&r);
+                db.users.insert(u.id, u);
+            }
+            for r in rows(&format!("SELECT * FROM sessions WHERE expires > {}", now())) {
+                db.sessions.insert(vs(&r["hash"]), (vi(&r["uid"]), vi(&r["expires"])));
+            }
+            for r in rows(&format!("SELECT * FROM resets WHERE expires > {}", now())) {
+                db.resets.insert(vs(&r["hash"]), (vi(&r["uid"]), vi(&r["expires"])));
+            }
+            for r in rows("SELECT * FROM matches ORDER BY id") {
+                db.matches.push(match_from(&r));
+            }
+            for r in rows("SELECT * FROM banned_ips") {
+                db.banned_ips.insert(vs(&r["ip"]));
+            }
+            let _ = neon(endpoint, url, &format!("DELETE FROM sessions WHERE expires < {}", now()), vec![]);
+            let _ = neon(endpoint, url, &format!("DELETE FROM resets WHERE expires < {}", now()), vec![]);
+            println!("accounts: Neon database, {} users", db.users.len());
+        }
+        Backend::Local(path) => {
+            if let Ok(t) = std::fs::read_to_string(path) {
+                let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
+                for u in v["users"].as_array().into_iter().flatten() {
+                    let u = user_from(u);
+                    db.users.insert(u.id, u);
+                }
+                for s in v["sessions"].as_array().into_iter().flatten() {
+                    if vi(&s[2]) > now() { db.sessions.insert(vs(&s[0]), (vi(&s[1]), vi(&s[2]))); }
+                }
+                for s in v["resets"].as_array().into_iter().flatten() {
+                    if vi(&s[2]) > now() { db.resets.insert(vs(&s[0]), (vi(&s[1]), vi(&s[2]))); }
+                }
+                db.matches = v["matches"].as_array().into_iter().flatten().map(match_from).collect();
+                db.banned_ips = v["banned_ips"].as_array().into_iter().flatten().map(vs).collect();
+                log = v["admin_log"].as_array().cloned().unwrap_or_default();
+            }
+            println!("accounts: local file {path} ({} users) - set DATABASE_URL to use Neon", db.users.len());
+        }
+    }
+    db.next_uid = db.users.keys().max().copied().unwrap_or(0);
+    db.next_mid = db.matches.iter().map(|m| m.id).max().unwrap_or(0);
+    let (tx, rx) = channel::<Op>();
+    STORE.set(Store { db: Mutex::new(db), cv: Condvar::new(), tx: Mutex::new(tx) }).ok().expect("init once");
+    std::thread::spawn(move || {
+        let mut log = log;
+        for op in rx {
+            match &backend {
+                Backend::Neon { endpoint, url } => {
+                    let (q, p) = op_sql(&op);
+                    let mut tries = 0;
+                    while let Err(e) = neon(endpoint, url, q, p.clone()) {
+                        tries += 1;
+                        eprintln!("database write failed (try {tries}): {e}");
+                        if tries >= 5 { break; }
+                        std::thread::sleep(Duration::from_secs(2 * tries));
+                    }
+                }
+                Backend::Local(path) => {
+                    if let Op::AdminLog(a, act, d) = &op {
+                        log.push(json!({"at": now(), "admin": a, "action": act, "detail": d}));
+                    }
+                    let snap = { let db = store().db.lock().unwrap_or_else(|e| e.into_inner()); local_snapshot(&db, &log) };
+                    let tmp = format!("{path}.tmp");
+                    if std::fs::write(&tmp, snap.to_string()).is_ok() {
+                        let _ = std::fs::rename(&tmp, path);
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// the admin log, newest first (Neon: read from the table; local: from the file)
+pub fn admin_log() -> Vec<Value> {
+    match std::env::var("DATABASE_URL") {
+        Ok(url) if !url.is_empty() => {
+            let host = url.split_once("://").map(|x| x.1).unwrap_or("").rsplit_once('@').map(|x| x.1).unwrap_or("")
+                .split(['/', '?', ':']).next().unwrap_or("").to_string();
+            neon(&format!("https://{host}/sql"), &url, "SELECT * FROM admin_log ORDER BY at DESC LIMIT 200", vec![])
+                .ok().and_then(|v| v["rows"].as_array().cloned()).unwrap_or_default()
+                .iter().map(|r| json!({"at": vi(&r["at"]), "admin": vs(&r["admin"]), "action": vs(&r["action"]), "detail": vs(&r["detail"])})).collect()
+        }
+        _ => {
+            let path = std::path::Path::new(&std::env::var("MPPVP_DATA").unwrap_or_else(|_| "data/game_data.json".into())).with_file_name("local_db.json");
+            let v: Value = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+            let mut l = v["admin_log"].as_array().cloned().unwrap_or_default();
+            l.reverse();
+            l.truncate(200);
+            l
+        }
+    }
+}

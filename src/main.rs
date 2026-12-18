@@ -1,11 +1,13 @@
-//! Monsterpatch PvP: a small room server around the sim's battle engine.
+//! Monsterpatch PvP: a small game server around the sim's battle engine.
 //! std-only HTTP (no web framework): static files from web/, JSON API under /api/.
-//! Two players join a room with a team-builder squad; at each MoN's turn its owner picks the move.
+//! Ranked (accounts, matchmaking, Elo, live leaderboard), friendly rooms with codes, practice vs the AI.
+mod accounts;
 mod data;
 mod engine;
 mod names;
 mod rng;
 
+use accounts::{store, Db, Op, User};
 use data::*;
 use engine::{Battle, PvpStep};
 use rng::PyRandom;
@@ -13,31 +15,91 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::{Condvar, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
 
 type B = Battle<'static, 'static, PyRandom>;
+
+/// seconds a ranked player has for each move; running out loses the battle
+const TURN_SECS: u64 = 90;
+const MAX_ROOMS: usize = 500;
+const MAX_CONNECTIONS: usize = 400;
 
 struct Player {
     token: String,
     name: String,
+    uid: Option<i64>,
 }
 
 struct Room {
-    players: [Option<Player>; 2],
-    teams: [Option<Vec<(&'static Spec, u8)>>; 2],
-    vsai: bool,
+    // NOTE field order: `battle` and `teams` borrow the specs in `owned`, so Drop clears them first
     battle: Option<B>,
+    teams: [Option<Vec<(&'static Spec, u8)>>; 2],
+    owned: Vec<*mut [Spec]>,
+    players: [Option<Player>; 2],
+    vsai: bool,
+    ranked: bool,
+    rated: bool,
+    /// rating changes once a ranked battle is recorded
+    result: Value,
     /// each event as seen by side 0 and side 1 (hidden information differs)
     events: Vec<[Value; 2]>,
     waiting: Option<(usize, Vec<usize>)>,
     over: Option<i32>,
+    how: String,
+    /// ranked: the side whose move is awaited and when its time runs out
+    deadline: Option<(usize, Instant)>,
     version: u64,
     last: Instant,
 }
+// Room owns raw pointers to its specs (freed in Drop); nothing else holds them, so moving it between
+// threads is safe
+unsafe impl Send for Room {}
+impl Drop for Room {
+    fn drop(&mut self) {
+        self.battle = None;
+        self.teams = [None, None];
+        for p in self.owned.drain(..) {
+            unsafe { drop(Box::from_raw(p)) };
+        }
+    }
+}
+impl Room {
+    fn new(vsai: bool, ranked: bool) -> Room {
+        Room { battle: None, teams: [None, None], owned: Vec::new(), players: [None, None], vsai, ranked, rated: false,
+               result: Value::Null, events: Vec::new(), waiting: None, over: None, how: String::new(), deadline: None,
+               version: 1, last: Instant::now() }
+    }
+    /// keep a parsed team in this room; the battle borrows it until the room is dropped
+    fn own_team(&mut self, t: Vec<(Spec, u8)>) -> Vec<(&'static Spec, u8)> {
+        let slots: Vec<u8> = t.iter().map(|x| x.1).collect();
+        let p: *mut [Spec] = Box::into_raw(t.into_iter().map(|x| x.0).collect::<Vec<_>>().into_boxed_slice());
+        self.owned.push(p);
+        let specs: &'static [Spec] = unsafe { &*p };
+        specs.iter().zip(slots).collect()
+    }
+}
+
+struct QEntry {
+    uid: i64,
+    name: String,
+    rating: f64,
+    team: Vec<(Spec, u8)>,
+    since: Instant,
+    seen: Instant,
+}
+
+struct Lobby {
+    rooms: HashMap<String, Room>,
+    queue: Vec<QEntry>,
+    /// user id -> their current ranked room (code, token, side)
+    active: HashMap<i64, (String, String, usize)>,
+    version: u64,
+}
 
 struct Hub {
-    rooms: Mutex<HashMap<String, Room>>,
+    lobby: Mutex<Lobby>,
     cv: Condvar,
 }
 
@@ -45,6 +107,28 @@ static GAME: OnceLock<&'static Game> = OnceLock::new();
 static RAW: OnceLock<Value> = OnceLock::new();
 static DEX: OnceLock<String> = OnceLock::new();
 static HUB: OnceLock<Hub> = OnceLock::new();
+static CONNS: AtomicUsize = AtomicUsize::new(0);
+
+fn g() -> &'static Game {
+    GAME.get().unwrap()
+}
+fn hub() -> &'static Hub {
+    HUB.get().unwrap()
+}
+fn lobby() -> MutexGuard<'static, Lobby> {
+    hub().lobby.lock().unwrap_or_else(|e| e.into_inner())
+}
+fn db() -> MutexGuard<'static, Db> {
+    store().db.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// OS randomness (room codes, room tokens, battle seeds)
+fn rand_u64() -> u64 {
+    let mut b = [0u8; 8];
+    getrandom::getrandom(&mut b).expect("OS random");
+    u64::from_le_bytes(b)
+}
+
 /// passives that can be bred onto any mon: every mon's starting passive (the sim's starter_pool.json)
 static BRED_POOL: OnceLock<Vec<String>> = OnceLock::new();
 /// bred passives the sim only allows on a mon in the front (builds.rs FRONT_ONLY)
@@ -57,26 +141,6 @@ fn bred_pool() -> &'static Vec<String> {
         v.as_object().unwrap().keys().cloned().collect()
     })
 }
-static SEED: Mutex<u64> = Mutex::new(0);
-
-fn g() -> &'static Game {
-    GAME.get().unwrap()
-}
-fn hub() -> &'static Hub {
-    HUB.get().unwrap()
-}
-
-fn rand_u64() -> u64 {
-    let mut s = SEED.lock().unwrap();
-    let t = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64;
-    *s = s.wrapping_mul(6364136223846793005).wrapping_add(t | 1);
-    let mut x = *s ^ t.rotate_left(17);
-    x ^= x >> 33;
-    x = x.wrapping_mul(0xff51afd7ed558ccd);
-    x ^= x >> 33;
-    x
-}
-
 fn room_code() -> String {
     const A: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     (0..5).map(|_| A[(rand_u64() % A.len() as u64) as usize] as char).collect()
@@ -135,8 +199,18 @@ fn parse_team(v: &Value) -> Result<Vec<(Spec, u8)>, String> {
             Some(&i) if !g.entries[i].forced => i,
             _ => return Err(format!("{key} is not in the PvP roster yet (only fully evolved MoNs are in the battle data)")),
         };
+        let slot = match s["slot"].as_u64() {
+            Some(x) if (1..=4).contains(&x) && !used_slots.contains(&(x as u8)) => x as u8,
+            _ => *DEFAULT_SLOTS.iter().find(|x| !used_slots.contains(x)).unwrap(),
+        };
         let e = &g.entries[ei];
-        let learn = Game::learnable(e);
+        // the game's build: the starting move, one pick per level-up row (move / stat / passive), and one
+        // starting passive, which is one of the mon's own or one bred from another mon's starting passives
+        // (sim builds.rs start_options). Everything below is checked against that, one pick per row.
+        let opts = |r: &Row| { let mut v = r.options.clone(); if let Some(x) = &r.secret { v.push(x.clone()); } v };
+        let move_rows: Vec<Vec<String>> = e.rows.iter().filter(|r| r.kind == RowKind::Move).map(opts).collect();
+        let pass_rows: Vec<Vec<String>> = e.rows.iter().filter(|r| r.kind == RowKind::Passive).map(opts).collect();
+        let stat_rows: Vec<Vec<String>> = e.rows.iter().filter(|r| r.kind == RowKind::Stat).map(opts).collect();
         let mut moves: Vec<String> = Vec::new();
         for m in s["moves"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
             let m = m.as_str().unwrap_or("").trim().to_uppercase();
@@ -146,7 +220,7 @@ fn parse_team(v: &Value) -> Result<Vec<(Spec, u8)>, String> {
             if !g.moves.contains_key(&m) {
                 return Err(format!("{key}: unknown move {m}"));
             }
-            if !learn.contains(&m) {
+            if m != e.starting_move && !move_rows.iter().any(|r| r.contains(&m)) {
                 return Err(format!("{key} can't learn {m}"));
             }
             moves.push(m);
@@ -154,9 +228,14 @@ fn parse_team(v: &Value) -> Result<Vec<(Spec, u8)>, String> {
         if moves.is_empty() {
             return Err(format!("{key} needs at least one move"));
         }
-        let legal = Game::legal_passives(e);
+        if moves.len() > 4 {
+            return Err(format!("{key} can only have 4 moves"));
+        }
+        let row_moves: Vec<&String> = moves.iter().filter(|m| **m != e.starting_move).collect();
+        if !fits_rows(&row_moves.iter().map(|m| (0..move_rows.len()).filter(|&k| move_rows[k].contains(m)).collect()).collect::<Vec<Vec<usize>>>()) {
+            return Err(format!("{key}: two of its moves come from the same level-up row (only one move per row)"));
+        }
         let mut passives: Vec<String> = Vec::new();
-        let mut bred: Option<String> = None;
         for p in s["passives"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
             let p = p.as_str().unwrap_or("").trim().to_uppercase();
             if p.is_empty() || passives.contains(&p) {
@@ -165,18 +244,23 @@ fn parse_team(v: &Value) -> Result<Vec<(Spec, u8)>, String> {
             if !g.pid.contains_key(&p) {
                 return Err(format!("{key}: unknown passive {p}"));
             }
-            if !legal.contains(&p) {
-                // breeding: same rule as the sim, one passed-down passive taken from the mons' starting passives
-                if !bred_pool().contains(&p) {
-                    return Err(format!("{key} can't have {p} (not in its passives, and only starting passives can be bred)"));
-                }
-                if let Some(b) = &bred {
-                    return Err(format!("{key} can only have one bred passive ({b} and {p} are both outside its own passives)"));
-                }
-                bred = Some(p.clone());
+            if !e.start_passives.contains(&p) && !pass_rows.iter().any(|r| r.contains(&p)) && !bred_pool().contains(&p) {
+                return Err(format!("{key} can't have {p} (not in its passives, and only starting passives can be bred)"));
             }
             passives.push(p);
         }
+        // slot 0 = the starting passive (own or bred), then one slot per passive row
+        // a bred BUSHIDO / BRUISER only on a mon in the front (slots 2 and 4), as in the sim
+        let start_ok = |p: &String| e.start_passives.contains(p) || (bred_pool().contains(p) && (slot % 2 == 0 || !FRONT_ONLY.contains(&p.as_str())));
+        let cand: Vec<Vec<usize>> = passives.iter().map(|p| {
+            let mut v: Vec<usize> = if start_ok(p) { vec![0] } else { vec![] };
+            v.extend((0..pass_rows.len()).filter(|&k| pass_rows[k].contains(p)).map(|k| k + 1));
+            v
+        }).collect();
+        let Some(assign) = fits_rows_assign(&cand) else {
+            return Err(format!("{key}: these passives can't all be taken together (one starting passive, then one per level-up row)"));
+        };
+        let _bred: Option<String> = passives.iter().zip(&assign).find(|(p, &a)| a == 0 && !e.start_passives.contains(p)).map(|(p, _)| p.clone());
         let item = match s["item"].as_str().map(|x| x.trim().to_uppercase()) {
             None => None,
             Some(x) if x.is_empty() || x == "NONE" => None,
@@ -203,17 +287,11 @@ fn parse_team(v: &Value) -> Result<Vec<(Spec, u8)>, String> {
             .clamp(0, 10);
             grades[i] = grade(o["grade"].as_str().unwrap_or("S"));
         }
-        if growth.iter().sum::<i64>() > 5 {
-            return Err(format!("{key}: more than 5 growth points"));
-        }
-        let slot = match s["slot"].as_u64() {
-            Some(x) if (1..=4).contains(&x) && !used_slots.contains(&(x as u8)) => x as u8,
-            _ => *DEFAULT_SLOTS.iter().find(|x| !used_slots.contains(x)).unwrap(),
-        };
-        if let Some(b) = &bred {
-            if FRONT_ONLY.contains(&b.as_str()) && slot % 2 == 1 {
-                return Err(format!("{key}: bred {b} only works in the front, but it's placed in the back"));
-            }
+        // each growth point comes from one stat row that offers that stat
+        let points: Vec<Vec<usize>> = (0..6).flat_map(|i| std::iter::repeat(i).take(growth[i] as usize))
+            .map(|i| (0..stat_rows.len()).filter(|&k| stat_rows[k].iter().any(|x| x == STATS[i])).collect()).collect();
+        if !fits_rows(&points) {
+            return Err(format!("{key}: those growth points don't fit its stat rows ({} rows, one stat each)", stat_rows.len()));
         }
         used_slots.push(slot);
         out.push((g.compile_custom(&key, &passives, &growth, &grades, &vibe, &moves, &item), slot));
@@ -223,6 +301,31 @@ fn parse_team(v: &Value) -> Result<Vec<(Spec, u8)>, String> {
     }
     Ok(out)
 }
+
+/// can every item take a different row from its list? (bipartite matching, Kuhn's algorithm)
+fn fits_rows_assign(cand: &[Vec<usize>]) -> Option<Vec<usize>> {
+    fn try_item(i: usize, cand: &[Vec<usize>], seen: &mut Vec<bool>, owner: &mut HashMap<usize, usize>) -> bool {
+        for &r in &cand[i] {
+            if seen.len() <= r { seen.resize(r + 1, false); }
+            if seen[r] { continue; }
+            seen[r] = true;
+            let prev = owner.get(&r).copied();
+            if prev.map_or(true, |o| try_item(o, cand, seen, owner)) {
+                owner.insert(r, i);
+                return true;
+            }
+        }
+        false
+    }
+    let mut owner: HashMap<usize, usize> = HashMap::new();
+    for i in 0..cand.len() {
+        if !try_item(i, cand, &mut Vec::new(), &mut owner) { return None; }
+    }
+    let mut out = vec![0; cand.len()];
+    for (r, i) in owner { out[i] = r; }
+    Some(out)
+}
+fn fits_rows(cand: &[Vec<usize>]) -> bool { fits_rows_assign(cand).is_some() }
 
 fn leak_team(t: Vec<(Spec, u8)>) -> Vec<(&'static Spec, u8)> {
     let slots: Vec<u8> = t.iter().map(|x| x.1).collect();
@@ -334,13 +437,193 @@ fn need_view(room: &Room, side: usize) -> Value {
     json!({"actor": m, "mine": true, "moves": moves, "order": b.pvp_order(*m, 8)})
 }
 
-// ------------------------------------------------------------------ API
-fn err(msg: &str) -> (u16, Value) {
-    (400, json!({"error": msg}))
+
+/// after advance(): in ranked rooms, start the clock for whoever must move
+fn arm_timer(room: &mut Room) {
+    room.deadline = match (&room.waiting, room.battle.as_ref(), room.ranked, room.over) {
+        (Some((m, _)), Some(b), true, None) => Some((b.mons[*m].side, Instant::now() + Duration::from_secs(TURN_SECS))),
+        _ => None,
+    };
+}
+
+/// end a battle early: `loser` forfeits / ran out of time / was banned
+fn end_by(room: &mut Room, loser: usize, how: &str) {
+    if room.over.is_some() {
+        return;
+    }
+    let w = 1 - loser as i32;
+    room.over = Some(w);
+    room.how = how.to_string();
+    room.waiting = None;
+    room.deadline = None;
+    if let Some(b) = room.battle.as_ref() {
+        push_event(&mut room.events, b, json!({"t": "end", "winner": w, "forfeit": loser, "how": how}));
+    }
+    touch(room);
+}
+
+/// record finished ranked battles (rating, record, match history) exactly once
+fn settle(lb: &mut Lobby) {
+    let mut changed = false;
+    for room in lb.rooms.values_mut() {
+        if !room.ranked || room.rated || room.over.is_none() {
+            continue;
+        }
+        room.rated = true;
+        let (Some(a), Some(b)) = (room.players[0].as_ref().and_then(|p| p.uid), room.players[1].as_ref().and_then(|p| p.uid)) else { continue };
+        let w = room.over.unwrap();
+        let how = if room.how.is_empty() { if w < 0 { "draw" } else { "ko" } } else { room.how.as_str() }.to_string();
+        let m = {
+            let mut d = db();
+            if !d.users.contains_key(&a) || !d.users.contains_key(&b) { continue; }
+            accounts::record_match(&mut d, [a, b], w, &how)
+        };
+        room.result = json!({"delta": m.delta, "match": m.id});
+        touch(room);
+        changed = true;
+    }
+    lb.active.retain(|_, (code, _, _)| lb.rooms.get(code).is_some_and(|r| r.over.is_none()));
+    if changed {
+        store().cv.notify_all();
+    }
+}
+
+fn new_code(lb: &Lobby) -> String {
+    loop {
+        let c = room_code();
+        if !lb.rooms.contains_key(&c) {
+            return c;
+        }
+    }
+}
+
+/// pair queued players with close ratings; the allowed gap widens the longer they wait
+fn matchmake(lb: &mut Lobby) {
+    lb.queue.retain(|q| q.seen.elapsed() < Duration::from_secs(30));
+    lb.queue.sort_by_key(|q| q.since);
+    let mut i = 0;
+    while i < lb.queue.len() {
+        let mut found = None;
+        for j in i + 1..lb.queue.len() {
+            let (a, b) = (&lb.queue[i], &lb.queue[j]);
+            let waited = a.since.elapsed().max(b.since.elapsed()).as_secs_f64();
+            if a.uid != b.uid && (a.rating - b.rating).abs() <= (100.0 + 10.0 * waited).min(1000.0) {
+                found = Some(j);
+                break;
+            }
+        }
+        let Some(j) = found else { i += 1; continue };
+        if lb.rooms.len() >= MAX_ROOMS {
+            return;
+        }
+        let b = lb.queue.remove(j);
+        let a = lb.queue.remove(i);
+        let code = new_code(lb);
+        let mut room = Room::new(false, true);
+        let mut entries = [a, b];
+        // random sides, so neither player always gets the same view
+        if rand_u64() % 2 == 1 {
+            entries.swap(0, 1);
+        }
+        for (s, q) in entries.into_iter().enumerate() {
+            let token = accounts::random_hex(16);
+            lb.active.insert(q.uid, (code.clone(), token.clone(), s));
+            room.players[s] = Some(Player { token, name: q.name, uid: Some(q.uid) });
+            let t = room.own_team(q.team);
+            room.teams[s] = Some(t);
+        }
+        start_battle(&mut room);
+        arm_timer(&mut room);
+        lb.rooms.insert(code, room);
+        lb.version += 1;
+    }
+}
+
+/// once a second: turn timers, matchmaking, old rooms
+fn ticker() {
+    loop {
+        std::thread::sleep(Duration::from_millis(500));
+        let mut lb = lobby();
+        let before = lb.version;
+        let now = Instant::now();
+        let mut timed_out = false;
+        for room in lb.rooms.values_mut() {
+            if let Some((side, t)) = room.deadline {
+                if now >= t {
+                    end_by(room, side, "timeout");
+                    timed_out = true;
+                }
+            }
+        }
+        settle(&mut lb);
+        matchmake(&mut lb);
+        // finished rooms stay 30 minutes (so players can read the log), idle ones 3 hours
+        lb.rooms.retain(|_, r| r.last.elapsed() < Duration::from_secs(if r.over.is_some() { 1800 } else { 3 * 3600 }));
+        if timed_out || lb.version != before {
+            hub().cv.notify_all();
+        }
+    }
+}
+
+// ------------------------------------------------------------------ requests
+struct Req {
+    method: String,
+    path: String,
+    query: HashMap<String, String>,
+    headers: HashMap<String, String>,
+    body: Value,
+    ip: String,
+    secure: bool,
+}
+impl Req {
+    fn q(&self, k: &str) -> &str {
+        self.query.get(k).map(|s| s.as_str()).unwrap_or("")
+    }
+    fn s(&self, k: &str) -> String {
+        self.body[k].as_str().unwrap_or("").to_string()
+    }
+    fn cookie(&self, name: &str) -> Option<String> {
+        self.headers.get("cookie")?.split(';').filter_map(|c| c.trim().split_once('=')).find(|(k, _)| *k == name).map(|(_, v)| v.to_string())
+    }
+    fn session_token(&self) -> Option<String> {
+        self.cookie("mp_sess").filter(|t| t.len() == 64 && t.chars().all(|c| c.is_ascii_hexdigit()))
+    }
+    fn user(&self) -> Option<User> {
+        let t = self.session_token()?;
+        db().session_user(&t).cloned()
+    }
+    fn room_token(&self) -> String {
+        self.headers.get("x-room-token").cloned().unwrap_or_default()
+    }
+}
+
+struct Resp {
+    code: u16,
+    body: Value,
+    cookie: Option<String>,
+}
+fn ok(v: Value) -> Resp {
+    Resp { code: 200, body: v, cookie: None }
+}
+fn fail(code: u16, msg: &str) -> Resp {
+    Resp { code, body: json!({"error": msg}), cookie: None }
+}
+fn err(msg: &str) -> Resp {
+    fail(400, msg)
+}
+fn session_cookie(req: &Req, token: &str, max_age: i64) -> String {
+    format!("mp_sess={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{}", if req.secure { "; Secure" } else { "" })
 }
 
 fn side_of(room: &Room, token: &str) -> Option<usize> {
-    (0..2).find(|&s| room.players[s].as_ref().is_some_and(|p| p.token == token))
+    if token.is_empty() {
+        return None;
+    }
+    (0..2).find(|&s| room.players[s].as_ref().is_some_and(|p| ct_eq(&p.token, token)))
+}
+/// constant-time string compare for secrets
+fn ct_eq(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 fn touch(room: &mut Room) {
@@ -348,69 +631,442 @@ fn touch(room: &mut Room) {
     room.last = Instant::now();
 }
 
-fn api_create(body: &Value) -> (u16, Value) {
-    let team = match parse_team(&body["team"]) {
+fn is_admin(u: &User) -> bool {
+    std::env::var("ADMIN_USERS").unwrap_or_default().split(',').any(|n| !n.trim().is_empty() && n.trim().eq_ignore_ascii_case(&u.name))
+}
+
+fn me_json(u: &User) -> Value {
+    json!({"name": u.name, "rating": u.rating.round(), "wins": u.wins, "losses": u.losses, "draws": u.draws, "admin": is_admin(u)})
+}
+
+// ------------------------------------------------------------------ accounts API
+fn api_signup(req: &Req) -> Resp {
+    if accounts::limited(&format!("signup:{}", req.ip), 5, 3600) {
+        return fail(429, "too many new accounts from here, try again later");
+    }
+    let (name, email, pw) = (req.s("name").trim().to_string(), req.s("email").trim().to_lowercase(), req.s("password"));
+    if let Err(e) = accounts::valid_name(&name).and(accounts::valid_email(&email)).and(accounts::valid_password(&pw)) {
+        return err(&e);
+    }
+    {
+        let d = db();
+        if d.banned_ips.contains(&req.ip) {
+            return fail(403, "sign-ups from this connection are blocked");
+        }
+        if d.by_name(&name).is_some() {
+            return err("that username is taken");
+        }
+        if d.by_email(&email).is_some() {
+            return err("that email already has an account (use forgot password)");
+        }
+    }
+    let hash = match accounts::hash_password(&pw) {
+        Ok(h) => h,
+        Err(e) => return fail(503, &e),
+    };
+    let mut d = db();
+    // re-check: another sign-up may have taken the name while hashing
+    if d.by_name(&name).is_some() || d.by_email(&email).is_some() {
+        return err("that username or email was just taken");
+    }
+    d.next_uid += 1;
+    let u = User { id: d.next_uid, name, email, pw: hash, rating: accounts::START_RATING, wins: 0, losses: 0, draws: 0,
+                   banned: false, ban_reason: String::new(), created: accounts::now(), last_ip: req.ip.clone() };
+    d.users.insert(u.id, u.clone());
+    accounts::send(Op::User(u.clone()));
+    let token = accounts::new_session(&mut d, u.id);
+    d.version += 1;
+    drop(d);
+    store().cv.notify_all();
+    Resp { code: 200, body: json!({"me": me_json(&u)}), cookie: Some(session_cookie(req, &token, accounts::SESSION_DAYS * 86400)) }
+}
+
+fn api_login(req: &Req) -> Resp {
+    let name = req.s("name").trim().to_string();
+    if accounts::limited(&format!("login:{}", req.ip), 20, 900) || accounts::limited(&format!("login-user:{}", name.to_lowercase()), 10, 900) {
+        return fail(429, "too many login attempts, wait 15 minutes");
+    }
+    let u = { let d = db(); if name.contains('@') { d.by_email(&name).cloned() } else { d.by_name(&name).cloned() } };
+    let stored = u.as_ref().map(|u| u.pw.clone()).unwrap_or_else(|| accounts::dummy_hash().to_string());
+    let good = match accounts::check_password(&req.s("password"), &stored) {
+        Ok(g) => g,
+        Err(e) => return fail(503, &e),
+    };
+    let Some(u) = u.filter(|_| good) else { return fail(401, "wrong username or password") };
+    if u.banned {
+        return fail(403, &format!("this account is banned{}", if u.ban_reason.is_empty() { String::new() } else { format!(": {}", u.ban_reason) }));
+    }
+    let mut d = db();
+    let token = accounts::new_session(&mut d, u.id);
+    if let Some(x) = d.users.get_mut(&u.id) {
+        x.last_ip = req.ip.clone();
+        accounts::send(Op::User(x.clone()));
+    }
+    Resp { code: 200, body: json!({"me": me_json(&u)}), cookie: Some(session_cookie(req, &token, accounts::SESSION_DAYS * 86400)) }
+}
+
+fn api_logout(req: &Req) -> Resp {
+    if let Some(t) = req.session_token() {
+        let h = accounts::hash_token(&t);
+        db().sessions.remove(&h);
+        accounts::send(Op::DelSession(h));
+    }
+    Resp { code: 200, body: json!({"ok": true}), cookie: Some(session_cookie(req, "", 0)) }
+}
+
+fn api_me(req: &Req) -> Resp {
+    ok(json!({"me": req.user().map(|u| me_json(&u)), "mail": accounts::mail_ready()}))
+}
+
+fn api_forgot(req: &Req) -> Resp {
+    if !accounts::mail_ready() {
+        return err("password reset emails aren't set up on this server yet");
+    }
+    let email = req.s("email").trim().to_lowercase();
+    if accounts::limited(&format!("forgot:{}", req.ip), 5, 3600) || accounts::limited(&format!("forgot-mail:{email}"), 3, 3600) {
+        return fail(429, "too many reset requests, try again later");
+    }
+    let found = {
+        let mut d = db();
+        let u = d.by_email(&email).filter(|u| !u.banned).cloned();
+        u.map(|u| (u.name.clone(), u.email.clone(), accounts::new_reset(&mut d, u.id)))
+    };
+    if let Some((name, to, token)) = found {
+        let site = std::env::var("SITE_URL").unwrap_or_else(|_| "https://monsterpatch-pvp.onrender.com".into());
+        std::thread::spawn(move || accounts::send_mail(&to, "Monsterpatch PvP password reset",
+            &format!("Hi {name},\n\nUse this link within 1 hour to set a new password:\n{site}/#reset={token}\n\nIf you didn't ask for this, ignore this email.")));
+    }
+    // same answer either way, so this can't be used to find out which emails have accounts
+    ok(json!({"ok": true, "msg": "If that email has an account, a reset link is on its way."}))
+}
+
+fn api_reset(req: &Req) -> Resp {
+    if accounts::limited(&format!("reset:{}", req.ip), 10, 3600) {
+        return fail(429, "too many attempts, try again later");
+    }
+    let pw = req.s("password");
+    if let Err(e) = accounts::valid_password(&pw) {
+        return err(&e);
+    }
+    let h = accounts::hash_token(&req.s("token"));
+    let uid = { let d = db(); d.resets.get(&h).filter(|(_, e)| *e > accounts::now()).map(|(u, _)| *u) };
+    let Some(uid) = uid else { return err("that reset link is invalid or expired") };
+    let hash = match accounts::hash_password(&pw) {
+        Ok(x) => x,
+        Err(e) => return fail(503, &e),
+    };
+    let mut d = db();
+    d.resets.remove(&h);
+    accounts::send(Op::DelReset(h));
+    let Some(u) = d.users.get_mut(&uid) else { return err("that account is gone") };
+    u.pw = hash;
+    let u = u.clone();
+    accounts::send(Op::User(u.clone()));
+    // a reset logs out every other device
+    accounts::end_sessions_of(&mut d, uid);
+    if u.banned {
+        return fail(403, "this account is banned");
+    }
+    let token = accounts::new_session(&mut d, uid);
+    Resp { code: 200, body: json!({"me": me_json(&u)}), cookie: Some(session_cookie(req, &token, accounts::SESSION_DAYS * 86400)) }
+}
+
+fn api_password(req: &Req) -> Resp {
+    let Some(u) = req.user() else { return fail(401, "log in first") };
+    if accounts::limited(&format!("pwchange:{}", u.id), 10, 3600) {
+        return fail(429, "too many attempts, try again later");
+    }
+    match accounts::check_password(&req.s("old"), &u.pw) {
+        Ok(true) => {}
+        Ok(false) => return fail(401, "your current password is wrong"),
+        Err(e) => return fail(503, &e),
+    }
+    let pw = req.s("password");
+    if let Err(e) = accounts::valid_password(&pw) {
+        return err(&e);
+    }
+    let hash = match accounts::hash_password(&pw) {
+        Ok(x) => x,
+        Err(e) => return fail(503, &e),
+    };
+    let mut d = db();
+    let Some(x) = d.users.get_mut(&u.id) else { return err("that account is gone") };
+    x.pw = hash;
+    accounts::send(Op::User(x.clone()));
+    accounts::end_sessions_of(&mut d, u.id);
+    let token = accounts::new_session(&mut d, u.id);
+    Resp { code: 200, body: json!({"ok": true}), cookie: Some(session_cookie(req, &token, accounts::SESSION_DAYS * 86400)) }
+}
+
+// ------------------------------------------------------------------ ranked API
+fn api_queue_join(req: &Req) -> Resp {
+    let Some(u) = req.user() else { return fail(401, "log in to play ranked") };
+    if accounts::limited(&format!("queue:{}", u.id), 30, 600) {
+        return fail(429, "slow down a little");
+    }
+    let team = match parse_team(&req.body["team"]) {
         Ok(t) => t,
         Err(e) => return err(&e),
     };
-    let vsai = body["vsai"].as_bool().unwrap_or(false);
+    let mut lb = lobby();
+    if let Some((code, token, side)) = lb.active.get(&u.id) {
+        return ok(json!({"room": code, "token": token, "side": side}));
+    }
+    lb.queue.retain(|q| q.uid != u.id);
+    lb.queue.push(QEntry { uid: u.id, name: u.name.clone(), rating: u.rating, team, since: Instant::now(), seen: Instant::now() });
+    lb.version += 1;
+    drop(lb);
+    hub().cv.notify_all();
+    ok(json!({"queued": true}))
+}
+
+fn api_queue_leave(req: &Req) -> Resp {
+    let Some(u) = req.user() else { return fail(401, "log in first") };
+    let mut lb = lobby();
+    lb.queue.retain(|q| q.uid != u.id);
+    lb.version += 1;
+    drop(lb);
+    hub().cv.notify_all();
+    ok(json!({"ok": true}))
+}
+
+/// long poll: am I queued, and has a match been found?
+fn api_queue(req: &Req) -> Resp {
+    let Some(u) = req.user() else { return fail(401, "log in first") };
+    let v: u64 = req.q("v").parse().unwrap_or(0);
+    let h = hub();
+    let mut lb = lobby();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(q) = lb.queue.iter_mut().find(|q| q.uid == u.id) {
+            q.seen = Instant::now();
+        }
+        let game = lb.active.get(&u.id).map(|(c, t, s)| json!({"room": c, "token": t, "side": s}));
+        if lb.version != v || game.is_some() || Instant::now() >= deadline {
+            let me = lb.queue.iter().find(|q| q.uid == u.id);
+            return ok(json!({"v": lb.version, "queued": me.is_some(), "waited": me.map(|q| q.since.elapsed().as_secs()),
+                             "inQueue": lb.queue.len(), "game": game}));
+        }
+        let left = deadline.saturating_duration_since(Instant::now()).min(Duration::from_secs(5));
+        lb = h.cv.wait_timeout(lb, left).unwrap_or_else(|e| e.into_inner()).0;
+    }
+}
+
+/// long poll on the leaderboard version
+fn api_leaderboard(req: &Req) -> Resp {
+    let v: u64 = req.q("v").parse().unwrap_or(0);
+    let me = req.user().map(|u| u.id);
+    let (in_queue, live) = { let lb = lobby(); (lb.queue.len(), lb.rooms.values().filter(|r| r.ranked && r.over.is_none()).count()) };
+    let s = store();
+    let mut d = db();
+    let deadline = Instant::now() + Duration::from_secs(25);
+    while d.version == v && Instant::now() < deadline {
+        d = s.cv.wait_timeout(d, deadline.saturating_duration_since(Instant::now())).unwrap_or_else(|e| e.into_inner()).0;
+    }
+    let mut rows: Vec<&User> = d.users.values().filter(|u| !u.banned && u.wins + u.losses + u.draws > 0).collect();
+    rows.sort_by(|a, b| b.rating.partial_cmp(&a.rating).unwrap().then(a.name.cmp(&b.name)));
+    let my_rank = me.and_then(|id| rows.iter().position(|u| u.id == id)).map(|p| p + 1);
+    let top: Vec<Value> = rows.iter().take(100).enumerate().map(|(i, u)| json!({"rank": i + 1, "name": u.name, "rating": u.rating.round(),
+        "wins": u.wins, "losses": u.losses, "draws": u.draws, "me": Some(u.id) == me})).collect();
+    ok(json!({"v": d.version, "top": top, "myRank": my_rank, "players": rows.len(), "inQueue": in_queue, "live": live}))
+}
+
+// ------------------------------------------------------------------ admin API
+fn admin_user(req: &Req) -> Result<User, Resp> {
+    match req.user() {
+        Some(u) if is_admin(&u) => Ok(u),
+        Some(_) => Err(fail(403, "admins only")),
+        None => Err(fail(401, "log in first")),
+    }
+}
+
+fn user_admin_json(d: &Db, u: &User) -> Value {
+    json!({"id": u.id, "name": u.name, "email": u.email, "rating": u.rating.round(), "wins": u.wins, "losses": u.losses, "draws": u.draws,
+           "banned": u.banned, "reason": u.ban_reason, "created": u.created, "ip": u.last_ip, "ipBanned": d.banned_ips.contains(&u.last_ip)})
+}
+
+fn api_admin_users(req: &Req) -> Resp {
+    if let Err(r) = admin_user(req) { return r; }
+    let q = req.q("q").to_lowercase();
+    let d = db();
+    let mut v: Vec<&User> = d.users.values().filter(|u| q.is_empty() || u.name.to_lowercase().contains(&q) || u.email.contains(&q) || u.last_ip == q).collect();
+    v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    ok(json!({"users": v.iter().take(100).map(|u| user_admin_json(&d, u)).collect::<Vec<_>>()}))
+}
+
+fn api_admin_matches(req: &Req) -> Resp {
+    if let Err(r) = admin_user(req) { return r; }
+    let d = db();
+    let uid = d.by_name(req.q("user")).map(|u| u.id);
+    let name = |id: i64| d.users.get(&id).map(|u| u.name.clone()).unwrap_or_else(|| "?".into());
+    let v: Vec<Value> = d.matches.iter().rev().filter(|m| uid.map_or(true, |id| m.p.contains(&id))).take(100).map(|m| json!({
+        "id": m.id, "p0": name(m.p[0]), "p1": name(m.p[1]), "winner": m.winner, "d0": m.delta[0].round(), "d1": m.delta[1].round(),
+        "at": m.at, "voided": m.voided, "how": m.how})).collect();
+    ok(json!({"matches": v}))
+}
+
+fn api_admin_log(req: &Req) -> Resp {
+    if let Err(r) = admin_user(req) { return r; }
+    ok(json!({"log": accounts::admin_log()}))
+}
+
+fn api_admin(req: &Req) -> Resp {
+    let admin = match admin_user(req) { Ok(u) => u, Err(r) => return r };
+    let action = req.s("action");
+    let target = req.s("user");
+    let reason: String = req.s("reason").chars().take(200).collect();
+    // lock order everywhere: lobby, then db
+    let mut lb = lobby();
+    let mut d = db();
+    let uid = d.by_name(&target).map(|u| u.id);
+    let need_user = || uid.ok_or("no user with that name");
+    let detail;
+    match action.as_str() {
+        "ban" | "unban" => {
+            let id = match need_user() { Ok(x) => x, Err(e) => return err(e) };
+            let ban = action == "ban";
+            if ban && d.users[&id].name.eq_ignore_ascii_case(&admin.name) {
+                return err("you can't ban yourself");
+            }
+            let u = d.users.get_mut(&id).unwrap();
+            u.banned = ban;
+            u.ban_reason = if ban { reason.clone() } else { String::new() };
+            let (u, ip) = (u.clone(), u.last_ip.clone());
+            accounts::send(Op::User(u));
+            if ban {
+                accounts::end_sessions_of(&mut d, id);
+                lb.queue.retain(|q| q.uid != id);
+                for room in lb.rooms.values_mut() {
+                    if let Some(s) = (0..2).find(|&s| room.players[s].as_ref().and_then(|p| p.uid) == Some(id)) {
+                        end_by(room, s, "banned");
+                    }
+                }
+                if req.body["ipBan"].as_bool() == Some(true) && !ip.is_empty() {
+                    d.banned_ips.insert(ip.clone());
+                    accounts::send(Op::BanIp(ip));
+                }
+            } else if d.banned_ips.remove(&ip) {
+                accounts::send(Op::UnbanIp(ip));
+            }
+            detail = format!("{target}{}", if reason.is_empty() { String::new() } else { format!(" ({reason})") });
+        }
+        "reset_rating" | "set_rating" => {
+            let id = match need_user() { Ok(x) => x, Err(e) => return err(e) };
+            let u = d.users.get_mut(&id).unwrap();
+            if action == "reset_rating" {
+                u.rating = accounts::START_RATING;
+                u.wins = 0;
+                u.losses = 0;
+                u.draws = 0;
+            } else {
+                let Some(r) = req.body["rating"].as_f64().filter(|r| (0.0..=5000.0).contains(r)) else { return err("rating must be 0-5000") };
+                u.rating = r;
+            }
+            detail = format!("{target} -> {}", u.rating.round());
+            accounts::send(Op::User(u.clone()));
+        }
+        "void_match" => {
+            let id = req.body["match"].as_i64().unwrap_or(0);
+            if let Err(e) = accounts::void_match(&mut d, id) { return err(&e); }
+            detail = format!("match {id}");
+        }
+        "void_all" => {
+            let id = match need_user() { Ok(x) => x, Err(e) => return err(e) };
+            let ids: Vec<i64> = d.matches.iter().filter(|m| !m.voided && m.p.contains(&id)).map(|m| m.id).collect();
+            for m in &ids { let _ = accounts::void_match(&mut d, *m); }
+            detail = format!("{target}: {} matches", ids.len());
+        }
+        _ => return err("unknown admin action"),
+    }
+    d.version += 1;
+    accounts::send(Op::AdminLog(admin.name.clone(), action.clone(), detail.clone()));
+    drop(d);
+    drop(lb);
+    store().cv.notify_all();
+    hub().cv.notify_all();
+    ok(json!({"ok": true, "done": format!("{action}: {detail}")}))
+}
+
+// ------------------------------------------------------------------ rooms API (friendly + practice)
+fn display_name(req: &Req, fallback: &str) -> (String, Option<i64>) {
+    match req.user() {
+        Some(u) => (u.name.clone(), Some(u.id)),
+        None => {
+            let n: String = req.s("name").trim().chars().filter(|c| !c.is_control()).take(16).collect();
+            (if n.is_empty() { fallback.to_string() } else { format!("{n} (guest)") }, None)
+        }
+    }
+}
+
+fn api_create(req: &Req) -> Resp {
+    if accounts::limited(&format!("room:{}", req.ip), 40, 600) {
+        return fail(429, "too many rooms from here, wait a few minutes");
+    }
+    let team = match parse_team(&req.body["team"]) {
+        Ok(t) => t,
+        Err(e) => return err(&e),
+    };
+    let vsai = req.body["vsai"].as_bool().unwrap_or(false);
     let ai_team = if vsai {
-        match parse_team(&body["aiTeam"]) {
+        match parse_team(&req.body["aiTeam"]) {
             Ok(t) => Some(t),
             Err(e) => return err(&format!("AI team: {e}")),
         }
     } else {
         None
     };
-    let mut rooms = hub().rooms.lock().unwrap();
-    rooms.retain(|_, r| r.last.elapsed() < Duration::from_secs(3 * 3600));
-    let mut code = room_code();
-    while rooms.contains_key(&code) {
-        code = room_code();
+    let (name, uid) = display_name(req, "Player 1");
+    let mut lb = lobby();
+    if lb.rooms.len() >= MAX_ROOMS {
+        return fail(503, "the server is full right now, try again soon");
     }
-    let token = format!("{:016x}", rand_u64());
-    let name = body["name"].as_str().unwrap_or("Player 1").chars().take(24).collect::<String>();
-    let mut room = Room {
-        players: [Some(Player { token: token.clone(), name }), None],
-        teams: [Some(leak_team(team)), None],
-        vsai, battle: None, events: Vec::new(), waiting: None, over: None, version: 1, last: Instant::now(),
-    };
-    if let Some(t) = ai_team {
-        room.players[1] = Some(Player { token: format!("{:016x}", rand_u64()), name: "AI".into() });
-        room.teams[1] = Some(leak_team(t));
+    let code = new_code(&lb);
+    let token = accounts::random_hex(16);
+    let mut room = Room::new(vsai, false);
+    room.players[0] = Some(Player { token: token.clone(), name, uid });
+    let t = room.own_team(team);
+    room.teams[0] = Some(t);
+    if let Some(at) = ai_team {
+        room.players[1] = Some(Player { token: accounts::random_hex(16), name: "AI".into(), uid: None });
+        let t = room.own_team(at);
+        room.teams[1] = Some(t);
         start_battle(&mut room);
     }
-    rooms.insert(code.clone(), room);
-    (200, json!({"room": code, "token": token, "side": 0}))
+    lb.rooms.insert(code.clone(), room);
+    ok(json!({"room": code, "token": token, "side": 0}))
 }
 
-fn api_join(body: &Value) -> (u16, Value) {
-    let code = body["room"].as_str().unwrap_or("").trim().to_uppercase();
-    let team = match parse_team(&body["team"]) {
+fn api_join(req: &Req) -> Resp {
+    if accounts::limited(&format!("join:{}", req.ip), 60, 600) {
+        return fail(429, "too many tries, wait a few minutes");
+    }
+    let code = req.s("room").trim().to_uppercase();
+    let team = match parse_team(&req.body["team"]) {
         Ok(t) => t,
         Err(e) => return err(&e),
     };
-    let mut rooms = hub().rooms.lock().unwrap();
-    let Some(room) = rooms.get_mut(&code) else { return err("no room with that code") };
-    if room.players[1].is_some() {
+    let (name, uid) = display_name(req, "Player 2");
+    let mut lb = lobby();
+    let Some(room) = lb.rooms.get_mut(&code) else { return err("no room with that code") };
+    if room.ranked || room.vsai || room.players[1].is_some() {
         return err("that room is full");
     }
-    let token = format!("{:016x}", rand_u64());
-    let name = body["name"].as_str().unwrap_or("Player 2").chars().take(24).collect::<String>();
-    room.players[1] = Some(Player { token: token.clone(), name });
-    room.teams[1] = Some(leak_team(team));
+    let token = accounts::random_hex(16);
+    room.players[1] = Some(Player { token: token.clone(), name, uid });
+    let t = room.own_team(team);
+    room.teams[1] = Some(t);
     start_battle(room);
     touch(room);
+    drop(lb);
     hub().cv.notify_all();
-    (200, json!({"room": code, "token": token, "side": 1}))
+    ok(json!({"room": code, "token": token, "side": 1}))
 }
 
-fn api_act(body: &Value) -> (u16, Value) {
-    let code = body["room"].as_str().unwrap_or("");
-    let token = body["token"].as_str().unwrap_or("");
-    let mut rooms = hub().rooms.lock().unwrap();
-    let Some(room) = rooms.get_mut(code) else { return err("no such room") };
-    let Some(side) = side_of(room, token) else { return err("not a player in this room") };
+fn api_act(req: &Req) -> Resp {
+    let code = req.s("room");
+    let mut lb = lobby();
+    let Some(room) = lb.rooms.get_mut(&code) else { return err("no such room") };
+    let Some(side) = side_of(room, &req.room_token()) else { return fail(403, "not a player in this room") };
     if room.over.is_some() {
         return err("the battle is over");
     }
@@ -419,12 +1075,12 @@ fn api_act(body: &Value) -> (u16, Value) {
     if b.mons[m].side != side {
         return err("it's not your turn");
     }
-    let idx = body["move"].as_u64().unwrap_or(99) as usize;
+    let idx = req.body["move"].as_u64().unwrap_or(99) as usize;
     if !avail.contains(&idx) {
         return err("that move can't be used now");
     }
     let legal = b.pvp_targets(m, idx);
-    let tgt = body["target"].as_u64().map(|x| x as usize);
+    let tgt = req.body["target"].as_u64().map(|x| x as usize);
     let tgt = if legal.is_empty() {
         None
     } else {
@@ -438,60 +1094,63 @@ fn api_act(body: &Value) -> (u16, Value) {
     push_event(&mut room.events, room.battle.as_ref().unwrap(), json!({"t": "move", "actor": m, "move": name, "target": tgt}));
     room.waiting = None;
     advance(room);
+    arm_timer(room);
     touch(room);
+    if room.over.is_some() && room.ranked {
+        settle(&mut lb);
+    }
+    drop(lb);
     hub().cv.notify_all();
-    (200, json!({"ok": true}))
+    ok(json!({"ok": true}))
 }
 
-fn api_forfeit(body: &Value) -> (u16, Value) {
-    let code = body["room"].as_str().unwrap_or("");
-    let token = body["token"].as_str().unwrap_or("");
-    let mut rooms = hub().rooms.lock().unwrap();
-    let Some(room) = rooms.get_mut(code) else { return err("no such room") };
-    let Some(side) = side_of(room, token) else { return err("not a player in this room") };
-    if room.over.is_none() {
-        let w = 1 - side as i32;
-        room.over = Some(w);
-        room.waiting = None;
-        if let Some(b) = room.battle.as_ref() {
-            push_event(&mut room.events, b, json!({"t": "end", "winner": w, "forfeit": side}));
-        }
-        touch(room);
-        hub().cv.notify_all();
-    }
-    (200, json!({"ok": true}))
+fn api_forfeit(req: &Req) -> Resp {
+    let code = req.s("room");
+    let mut lb = lobby();
+    let Some(room) = lb.rooms.get_mut(&code) else { return err("no such room") };
+    let Some(side) = side_of(room, &req.room_token()) else { return fail(403, "not a player in this room") };
+    end_by(room, side, "forfeit");
+    settle(&mut lb);
+    drop(lb);
+    hub().cv.notify_all();
+    ok(json!({"ok": true}))
 }
 
 /// long poll: returns as soon as the room version is past `v` (or after ~20 s)
-fn api_state(q: &HashMap<String, String>) -> (u16, Value) {
-    let code = q.get("room").map(|s| s.as_str()).unwrap_or("");
-    let token = q.get("token").map(|s| s.as_str()).unwrap_or("");
-    let v: u64 = q.get("v").and_then(|x| x.parse().ok()).unwrap_or(0);
-    let since: usize = q.get("since").and_then(|x| x.parse().ok()).unwrap_or(0);
+fn api_state(req: &Req) -> Resp {
+    let code = req.q("room").to_string();
+    let token = req.room_token();
+    let v: u64 = req.q("v").parse().unwrap_or(0);
+    let since: usize = req.q("since").parse().unwrap_or(0);
     let h = hub();
-    let mut rooms = h.rooms.lock().unwrap();
+    let mut lb = lobby();
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
-        let Some(room) = rooms.get(code) else { return err("no such room") };
-        let Some(side) = side_of(room, token) else { return err("not a player in this room") };
+        let Some(room) = lb.rooms.get(&code) else { return err("no such room") };
+        let Some(side) = side_of(room, &token) else { return fail(403, "not a player in this room") };
         if room.version > v || Instant::now() >= deadline {
             let names: Vec<Value> = room.players.iter().map(|p| p.as_ref().map(|p| json!(p.name)).unwrap_or(Value::Null)).collect();
             let ev: Vec<&Value> = room.events.iter().skip(since).map(|e| &e[side]).collect();
-            return (200, json!({
-                "v": room.version, "side": side, "players": names, "vsai": room.vsai,
+            let clock = room.deadline.map(|(s, t)| json!({"side": s, "ms": t.saturating_duration_since(Instant::now()).as_millis() as u64}));
+            return ok(json!({
+                "v": room.version, "side": side, "players": names, "vsai": room.vsai, "ranked": room.ranked,
                 "started": room.battle.is_some(), "events": ev, "total": room.events.len(),
-                "need": need_view(room, side), "over": room.over,
+                "need": need_view(room, side), "over": room.over, "how": room.how, "clock": clock, "result": room.result,
             }));
         }
         let left = deadline.saturating_duration_since(Instant::now());
-        rooms = h.cv.wait_timeout(rooms, left).unwrap().0;
+        lb = h.cv.wait_timeout(lb, left).unwrap_or_else(|e| e.into_inner()).0;
     }
 }
 
 // ------------------------------------------------------------------ HTTP
-fn respond(s: &mut TcpStream, code: u16, ctype: &str, body: &[u8]) {
-    let reason = match code { 200 => "OK", 404 => "Not Found", _ => "Bad Request" };
-    let head = format!("HTTP/1.1 {code} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n", body.len());
+const SECURITY_HEADERS: &str = "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n\
+Strict-Transport-Security: max-age=31536000\r\nCross-Origin-Opener-Policy: same-origin\r\nPermissions-Policy: camera=(), microphone=(), geolocation=()\r\n\
+Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'\r\n";
+
+fn respond(s: &mut TcpStream, code: u16, ctype: &str, body: &[u8], extra: &str) {
+    let reason = match code { 200 => "OK", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found", 413 => "Payload Too Large", 429 => "Too Many Requests", 503 => "Service Unavailable", _ => "Bad Request" };
+    let head = format!("HTTP/1.1 {code} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n{SECURITY_HEADERS}{extra}\r\n", body.len());
     let _ = s.write_all(head.as_bytes());
     let _ = s.write_all(body);
 }
@@ -502,13 +1161,16 @@ fn web_dir() -> String {
 
 fn serve_static(s: &mut TcpStream, path: &str) {
     let p = if path == "/" { "/index.html" } else { path };
-    if p.contains("..") || p.contains('\\') {
-        return respond(s, 404, "text/plain", b"not found");
+    // only plain relative file names: no "..", no backslashes, no encoded characters, no hidden files
+    let safe = p.starts_with('/') && p[1..].split('/').all(|seg| !seg.is_empty() && !seg.starts_with('.') && seg.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)));
+    if !safe {
+        return respond(s, 404, "text/plain", b"not found", "Cache-Control: no-cache\r\n");
     }
     let file = format!("{}{}", web_dir(), p);
     match std::fs::read(&file) {
         Ok(b) => {
-            let ct = match p.rsplit('.').next().unwrap_or("") {
+            let ext = p.rsplit('.').next().unwrap_or("");
+            let ct = match ext {
                 "html" => "text/html; charset=utf-8",
                 "js" => "application/javascript; charset=utf-8",
                 "css" => "text/css; charset=utf-8",
@@ -516,53 +1178,152 @@ fn serve_static(s: &mut TcpStream, path: &str) {
                 "json" => "application/json",
                 _ => "application/octet-stream",
             };
-            respond(s, 200, ct, &b)
+            // game art never changes between deploys often: let browsers keep it a day
+            let cache = if ext == "png" { "Cache-Control: public, max-age=86400\r\n" } else { "Cache-Control: no-cache\r\n" };
+            respond(s, 200, ct, &b, cache)
         }
-        Err(_) => respond(s, 404, "text/plain", b"not found"),
+        Err(_) => respond(s, 404, "text/plain", b"not found", "Cache-Control: no-cache\r\n"),
+    }
+}
+
+/// the client's address: Render's proxy (Cloudflare) sets these; the last X-Forwarded-For entry is the one
+/// the proxy added, earlier ones can be faked by the client
+fn client_ip(headers: &HashMap<String, String>, peer: &str) -> String {
+    // Cloudflare (in front of Render) always overwrites CF-Connecting-IP, so a client can't fake it
+    for h in ["cf-connecting-ip"] {
+        if let Some(v) = headers.get(h).map(|v| v.trim()).filter(|v| !v.is_empty() && v.len() < 64) {
+            return v.to_string();
+        }
+    }
+    if let Some(x) = headers.get("x-forwarded-for").and_then(|v| v.rsplit(',').next()).map(|v| v.trim()).filter(|v| !v.is_empty() && v.len() < 64) {
+        return x.to_string();
+    }
+    peer.to_string()
+}
+
+static OPEN: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
+/// one open request from an address; released when dropped
+struct IpSlot(String);
+impl IpSlot {
+    fn take(ip: &str) -> Option<IpSlot> {
+        let mut g = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+        let n = g.get_or_insert_with(HashMap::new).entry(ip.to_string()).or_insert(0);
+        if *n >= 40 {
+            return None;
+        }
+        *n += 1;
+        Some(IpSlot(ip.to_string()))
+    }
+}
+impl Drop for IpSlot {
+    fn drop(&mut self) {
+        let mut g = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+        let m = g.get_or_insert_with(HashMap::new);
+        if let Some(n) = m.get_mut(&self.0) {
+            *n -= 1;
+            if *n == 0 { m.remove(&self.0); }
+        }
     }
 }
 
 fn handle(mut s: TcpStream) {
     let _ = s.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(15)));
+    let peer = s.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default();
     let mut r = BufReader::new(s.try_clone().unwrap());
+    // request line + headers: at most 16 KB and 64 lines
+    let mut head = (&mut r).take(16 * 1024);
     let mut line = String::new();
-    if r.read_line(&mut line).is_err() {
+    if head.read_line(&mut line).is_err() || !line.ends_with('\n') {
         return;
     }
     let mut parts = line.split_whitespace();
     let method = parts.next().unwrap_or("").to_string();
     let target = parts.next().unwrap_or("/").to_string();
-    let mut len = 0usize;
-    loop {
+    let mut headers: HashMap<String, String> = HashMap::new();
+    for _ in 0..64 {
         let mut h = String::new();
-        if r.read_line(&mut h).is_err() || h == "\r\n" || h.is_empty() {
+        if head.read_line(&mut h).is_err() || !h.ends_with('\n') {
+            return;
+        }
+        if h == "\r\n" || h == "\n" {
             break;
         }
         if let Some((k, v)) = h.split_once(':') {
-            if k.eq_ignore_ascii_case("content-length") {
-                len = v.trim().parse().unwrap_or(0).min(1 << 20);
-            }
+            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
         }
+    }
+    let len: usize = headers.get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
+    if len > 64 * 1024 {
+        return respond(&mut s, 413, "application/json", br#"{"error":"request too large"}"#, "");
     }
     let mut body = vec![0u8; len];
     if len > 0 && r.read_exact(&mut body).is_err() {
         return;
     }
     let (path, query) = target.split_once('?').unwrap_or((&target, ""));
-    let q: HashMap<String, String> = query.split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect();
-    let jb: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let res = match (method.as_str(), path) {
-        ("GET", "/api/dex") => return respond(&mut s, 200, "application/json", DEX.get().unwrap().as_bytes()),
-        ("GET", "/api/state") => api_state(&q),
-        ("POST", "/api/create") => api_create(&jb),
-        ("POST", "/api/join") => api_join(&jb),
-        ("POST", "/api/act") => api_act(&jb),
-        ("POST", "/api/forfeit") => api_forfeit(&jb),
-        ("GET", _) => return serve_static(&mut s, path),
-        _ => (404, json!({"error": "not found"})),
+    let path = path.to_string();
+    let ip = client_ip(&headers, &peer);
+    // at most 40 open requests per address (long polls hold one each), so one client can't use up the server
+    let _slot = match IpSlot::take(&ip) {
+        Some(x) => x,
+        None => return respond(&mut s, 429, "application/json", br#"{"error":"too many open connections"}"#, ""),
     };
-    respond(&mut s, res.0, "application/json", res.1.to_string().as_bytes());
+    // general flood guard per address (long polls count too, so this is generous)
+    if accounts::limited(&format!("req:{ip}"), 600, 60) {
+        return respond(&mut s, 429, "application/json", br#"{"error":"too many requests, slow down"}"#, "");
+    }
+    if method == "GET" && !path.starts_with("/api/") {
+        return serve_static(&mut s, &path);
+    }
+    if method == "POST" {
+        // CSRF: our page always sends this header; another site can't add it without a CORS preflight we never allow
+        if headers.get("x-mp").map(|v| v.as_str()) != Some("1") {
+            return respond(&mut s, 403, "application/json", br#"{"error":"bad request origin"}"#, "");
+        }
+        if let (Some(o), Some(h)) = (headers.get("origin"), headers.get("host")) {
+            let oh = o.split_once("://").map(|x| x.1).unwrap_or(o);
+            if oh != h {
+                return respond(&mut s, 403, "application/json", br#"{"error":"bad request origin"}"#, "");
+            }
+        }
+    }
+    let q: HashMap<String, String> = query.split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let secure = headers.get("x-forwarded-proto").is_some_and(|p| p == "https");
+    let req = Req { method, path, query: q, body: serde_json::from_slice(&body).unwrap_or(Value::Null), headers, ip, secure };
+    if req.path == "/api/dex" && req.method == "GET" {
+        return respond(&mut s, 200, "application/json", DEX.get().unwrap().as_bytes(), "Cache-Control: no-cache\r\n");
+    }
+    let res = match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/api/state") => api_state(&req),
+        ("POST", "/api/create") => api_create(&req),
+        ("POST", "/api/join") => api_join(&req),
+        ("POST", "/api/act") => api_act(&req),
+        ("POST", "/api/forfeit") => api_forfeit(&req),
+        ("POST", "/api/signup") => api_signup(&req),
+        ("POST", "/api/login") => api_login(&req),
+        ("POST", "/api/logout") => api_logout(&req),
+        ("GET", "/api/me") => api_me(&req),
+        ("POST", "/api/forgot") => api_forgot(&req),
+        ("POST", "/api/reset") => api_reset(&req),
+        ("POST", "/api/password") => api_password(&req),
+        ("POST", "/api/queue/join") => api_queue_join(&req),
+        ("POST", "/api/queue/leave") => api_queue_leave(&req),
+        ("GET", "/api/queue") => api_queue(&req),
+        ("GET", "/api/leaderboard") => api_leaderboard(&req),
+        ("GET", "/api/admin/users") => api_admin_users(&req),
+        ("GET", "/api/admin/matches") => api_admin_matches(&req),
+        ("GET", "/api/admin/log") => api_admin_log(&req),
+        ("POST", "/api/admin") => api_admin(&req),
+        _ => fail(404, "not found"),
+    };
+    let mut extra = String::from("Cache-Control: no-store\r\n");
+    if let Some(c) = res.cookie {
+        extra.push_str(&format!("Set-Cookie: {c}\r\n"));
+    }
+    respond(&mut s, res.code, "application/json", res.body.to_string().as_bytes(), &extra);
 }
+
 
 fn build_dex(raw: &Value) -> String {
     let g = g();
@@ -573,7 +1334,7 @@ fn build_dex(raw: &Value) -> String {
         e["builderName"] = json!(format!("{} {}", dex_no(id), e["mon"].as_str().unwrap()));
         e
     }).collect();
-    json!({"entries": entries, "moves": raw["moves"], "passives": raw["passives"], "items": raw["items"], "vibes": raw["vibes"], "chart": raw["chart"]}).to_string()
+    json!({"entries": entries, "moves": raw["moves"], "passives": raw["passives"], "items": raw["items"], "vibes": raw["vibes"], "chart": raw["chart"], "bredPool": bred_pool(), "frontOnly": FRONT_ONLY}).to_string()
 }
 
 fn main() {
@@ -585,7 +1346,36 @@ fn main() {
     let raw: Value = serde_json::from_str(&std::fs::read_to_string(&data).unwrap()).unwrap();
     DEX.set(build_dex(&raw)).ok();
     RAW.set(raw).ok();
-    HUB.set(Hub { rooms: Mutex::new(HashMap::new()), cv: Condvar::new() }).ok();
+    HUB.set(Hub { lobby: Mutex::new(Lobby { rooms: HashMap::new(), queue: Vec::new(), active: HashMap::new(), version: 1 }), cv: Condvar::new() }).ok();
+    if let Ok(f) = std::env::var("MPPVP_PARITY") {
+        // each pair of squads: the sim's own run() vs the PvP turn-by-turn loop (AI picking for both sides),
+        // same seed -> must end the same (winner, turn count, every mon's HP and shield)
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(f).unwrap()).unwrap();
+        let (mut same, mut diff) = (0, 0);
+        for (n, case) in v.as_array().unwrap().iter().enumerate() {
+            let a = leak_team(parse_team(&case["a"]).unwrap());
+            let c = leak_team(parse_team(&case["b"]).unwrap());
+            let seed = case["seed"].as_u64().unwrap();
+            let mut r: B = Battle::new(g(), &a, &c, PyRandom::new(seed));
+            let w1 = r.run();
+            let mut p: B = Battle::new(g(), &a, &c, PyRandom::new(seed));
+            p.pvp_start();
+            let w2 = loop {
+                match p.pvp_next() {
+                    PvpStep::Over(w) => break w,
+                    PvpStep::Auto(..) => {}
+                    PvpStep::Need(m, _) => { let (i, t) = p.pvp_ai(m); p.pvp_act(m, i, t); }
+                }
+            };
+            let st = |b: &B| b.mons.iter().map(|m| (m.hp, m.shield)).collect::<Vec<_>>();
+            if w1 == w2 && r.turn_count == p.turn_count && st(&r) == st(&p) { same += 1; } else {
+                diff += 1;
+                println!("case {n}: run winner {w1} turns {} | pvp winner {w2} turns {}", r.turn_count, p.turn_count);
+            }
+        }
+        println!("parity: {same} identical, {diff} different");
+        return;
+    }
     if let Ok(f) = std::env::var("MPPVP_SELFTEST") {
         // debug: {"a": squad, "b": squad, "seed": n, "acts": [[move, target], ...]} -> print every step
         let v: Value = serde_json::from_str(&std::fs::read_to_string(f).unwrap()).unwrap();
@@ -609,10 +1399,30 @@ fn main() {
         }
         return;
     }
+    accounts::init(std::path::Path::new(&data).parent().unwrap_or(std::path::Path::new(".")));
+    let _ = accounts::dummy_hash();
+    {
+        let d = db();
+        for n in std::env::var("ADMIN_USERS").unwrap_or_default().split(',').map(|x| x.trim()).filter(|x| !x.is_empty()) {
+            if d.by_name(n).is_none() {
+                eprintln!("WARNING: admin name {n} has no account yet - sign it up now, before anyone else can");
+            }
+        }
+    }
+    std::thread::spawn(ticker);
     let port = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
     let l = TcpListener::bind(format!("0.0.0.0:{port}")).expect("bind");
     println!("Monsterpatch PvP on http://localhost:{port}");
-    for s in l.incoming().flatten() {
-        std::thread::spawn(move || handle(s));
+    for mut s in l.incoming().flatten() {
+        // one thread per connection, capped so a flood can't exhaust the server
+        if CONNS.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+            CONNS.fetch_sub(1, Ordering::SeqCst);
+            respond(&mut s, 503, "application/json", br#"{"error":"server busy"}"#, "");
+            continue;
+        }
+        std::thread::spawn(move || {
+            handle(s);
+            CONNS.fetch_sub(1, Ordering::SeqCst);
+        });
     }
 }

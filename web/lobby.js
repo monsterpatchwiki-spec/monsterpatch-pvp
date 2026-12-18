@@ -1,0 +1,317 @@
+// Lobby: tabs, saved teams, accounts, ranked queue, friendly rooms, practice, live leaderboard, admin.
+'use strict';
+let ME = null;            // logged-in account (null = guest)
+let MAIL = false;         // password reset emails available
+let TEAMS = [];           // [{name, squad}]
+let ACTIVE = 0;
+let queueOn = false;
+let curTab = 'ranked';
+
+function lobbyMsg(t, good) {
+  const m = $('lobbyMsg');
+  // team rule errors: point to the builder, which lays the team out on the game's rows
+  if (t && !good && /level-up row|can't learn|can't have|bred|growth points|can only have|passives can't/.test(t)) t += ' Open TEAM BUILDER to fix this team.';
+  m.textContent = t || ''; m.classList.toggle('good', !!good);
+}
+
+// ------------------------------------------------------------------ saved teams
+function loadTeams() {
+  try { TEAMS = JSON.parse(localStorage.getItem('mppvp_teams') || '[]'); } catch { TEAMS = []; }
+  if (!Array.isArray(TEAMS)) TEAMS = [];
+  // the old single saved team becomes the first saved team
+  const old = localStorage.getItem('mppvp_team');
+  if (!TEAMS.length && old) { try { const s = JSON.parse(old); if (Array.isArray(s)) TEAMS.push({ name: 'Team 1', squad: s }); } catch { } }
+  if (!TEAMS.length) TEAMS.push({ name: 'Team 1', squad: [] });
+  ACTIVE = Math.min(+localStorage.getItem('mppvp_active') || 0, TEAMS.length - 1);
+}
+function saveTeams() {
+  localStorage.setItem('mppvp_teams', JSON.stringify(TEAMS));
+  localStorage.setItem('mppvp_active', String(ACTIVE));
+}
+function activeTeam() { return TEAMS[ACTIVE] || null; }
+function teamOut() { return ((activeTeam() || {}).squad || []).filter(s => s && s.mon).map((s, i) => ({ ...s, slot: s.slot || DEFAULT_SLOTS[i] })); }
+
+function entryOf(slot) {
+  if (!DEX || !slot.mon) return null;
+  const name = slot.mon.replace(/^\S*\d\S*\s+/, '').trim();
+  return DEX.entries.find(e => e.key === (slot.sparkle ? `${name} (Sparkly)` : name)) || null;
+}
+/// the team picker and read-only team cards shown on the play tabs
+function renderTeams() {
+  const opts = TEAMS.map((t, i) => `<option value="${i}" ${i === ACTIVE ? 'selected' : ''}>${esc(t.name)} (${(t.squad || []).filter(s => s && s.mon).length})</option>`).join('');
+  document.querySelectorAll('.teampick').forEach(p => {
+    p.innerHTML = `<div class="row"><select class="teamSel">${opts}</select><button class="btn small" data-goto="builder">EDIT TEAMS</button></div>`;
+  });
+  $('bTeams').innerHTML = opts;
+  const squad = teamOut();
+  const html = !squad.length ? '<p class="note">This team is empty. Build one in the TEAM BUILDER tab.</p>' : squad.map(s => {
+    const e = entryOf(s);
+    return `<div class="tcard" style="order:${+s.slot || 0}"><div><img src="${e ? e.sprite : ''}" alt=""></div><div>
+      <b>${esc(e ? e.key : s.mon)}</b> <span class="houses">${e ? houseIcons(e.houses) : ''}</span> <span class="note">${SLOT_NAME[s.slot] || ''}</span>${e ? '' : ' <span class="msg">not in battle data</span>'}
+      <div class="chips">${(s.moves || []).filter(Boolean).map(m => `<span class="chip" data-tip="${esc(moveInfo(m))}">${esc(m)}</span>`).join('')}</div>
+      <div class="chips">${(s.passives || []).filter(Boolean).map(p => `<span class="chip" data-tip="${esc(passiveInfo(p))}">${esc(p)}</span>`).join('')}</div>
+      <div class="chips">${s.item ? `<span class="chip" data-tip="${esc(itemInfo(s.item))}">${esc(s.item)}</span>` : ''}${s.vibe ? `<span class="chip">${esc(s.vibe)}</span>` : ''}</div></div></div>`;
+  }).join('');
+  document.querySelectorAll('.teamview').forEach(v => v.innerHTML = html);
+}
+document.addEventListener('change', ev => {
+  if (ev.target.classList.contains('teamSel') || ev.target.id === 'bTeams') {
+    ACTIVE = +ev.target.value; saveTeams(); renderTeams(); bLoad(); renderBuilder();
+  }
+});
+$('bNew').onclick = () => { TEAMS.push({ name: `Team ${TEAMS.length + 1}`, squad: [] }); ACTIVE = TEAMS.length - 1; saveTeams(); renderTeams(); bLoad(); renderBuilder(); };
+$('bRename').onclick = () => { const n = prompt('Team name', activeTeam().name); if (n && n.trim()) { activeTeam().name = n.trim().slice(0, 30); saveTeams(); renderTeams(); } };
+$('bCopy').onclick = () => { TEAMS.push({ name: activeTeam().name + ' copy', squad: JSON.parse(JSON.stringify(activeTeam().squad)) }); ACTIVE = TEAMS.length - 1; saveTeams(); renderTeams(); bLoad(); renderBuilder(); };
+$('bDelete').onclick = () => {
+  if (!confirm(`Delete ${activeTeam().name}?`)) return;
+  TEAMS.splice(ACTIVE, 1);
+  if (!TEAMS.length) TEAMS.push({ name: 'Team 1', squad: [] });
+  ACTIVE = 0; saveTeams(); renderTeams(); bLoad(); renderBuilder();
+};
+function loadSquadText(t) {
+  try {
+    const s = JSON.parse(t);
+    if (!Array.isArray(s)) throw 0;
+    activeTeam().squad = s.filter(x => x && x.mon).slice(0, 4);
+    // re-save through the builder so every row is filled in the game's layout
+    bLoad(); bSave(); renderBuilder();
+    lobbyMsg('Team imported.', true);
+  } catch { lobbyMsg('That is not a team builder squad file.'); }
+}
+$('btnImport').onclick = () => {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = 'application/json,.json';
+  inp.onchange = () => { const f = inp.files[0]; if (f && f.size < 200000) f.text().then(loadSquadText); };
+  inp.click();
+};
+$('btnPaste').onclick = () => {
+  const b = $('pasteBox');
+  if (b.classList.contains('hidden')) { b.classList.remove('hidden'); b.focus(); return; }
+  if (b.value.trim()) loadSquadText(b.value);
+  b.value = ''; b.classList.add('hidden');
+};
+$('bExport').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(teamOut(), null, 2)], { type: 'application/json' }));
+  a.download = (activeTeam().name || 'team').replace(/[^\w -]/g, '') + '.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$('btnRandom').onclick = () => {
+  if ((activeTeam().squad || []).length && !confirm(`Replace ${activeTeam().name} with a random team?`)) return;
+  activeTeam().squad = randomTeam(); saveTeams(); renderTeams(); bLoad(); renderBuilder();
+};
+
+// ------------------------------------------------------------------ tabs
+function showTab(t) {
+  if (t === 'admin' && !(ME && ME.admin)) t = 'ranked';
+  curTab = t;
+  document.querySelectorAll('.tab').forEach(s => s.classList.toggle('hidden', s.id !== 'tab-' + t));
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  lobbyMsg('');
+  if (t === 'builder') {
+    bLoad();
+    const sig = list => JSON.stringify(list.map(x => [x.mon, +x.slot, [...(x.moves || [])].filter(Boolean).sort(), [...(x.passives || [])].filter(Boolean).map(p => p.toUpperCase()).sort(),
+      STATS.map(k => +((x.stats || {})[k] || {}).growth || 0)]));
+    const before = sig(teamOut());
+    const after = sig(bModels.filter(m => m.key).map(modelToSquad));
+    if (before !== after) { bSave(); lobbyMsg('This team had picks the game does not allow together (more than one from a level-up row). It has been laid out on the game\'s rows: check its moves and passives.', true); }
+    renderBuilder();
+  }
+  if (t === 'admin') adminSearch();
+}
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('[data-tab],[data-goto]');
+  if (!b || !b.closest('header, #lobby')) return;
+  ev.preventDefault();
+  if (sess) return;   // in a battle
+  showTab(b.dataset.tab || b.dataset.goto);
+});
+
+// ------------------------------------------------------------------ account
+function renderAccount() {
+  $('acct').innerHTML = ME
+    ? `<a href="#" data-goto="account">${esc(ME.name)}</a> <span class="note">${ME.rating}</span>`
+    : `<a href="#" data-goto="account">LOG IN / SIGN UP</a>`;
+  $('acctOut').classList.toggle('hidden', !!ME);
+  $('acctOut2').classList.toggle('hidden', !!ME);
+  $('acctIn').classList.toggle('hidden', !ME);
+  $('tabAdmin').classList.toggle('hidden', !(ME && ME.admin));
+  $('rankedOut').classList.toggle('hidden', !!ME);
+  $('rankedIn').classList.toggle('hidden', !ME);
+  document.querySelectorAll('.guestonly').forEach(x => x.classList.toggle('hidden', !!ME));
+  $('lnkForgot').classList.toggle('hidden', !MAIL);
+  if (ME) {
+    $('acctInfo').textContent = `${ME.name} · rating ${ME.rating} · ${ME.wins} W / ${ME.losses} L / ${ME.draws} D${ME.admin ? ' · admin' : ''}`;
+    $('rankedMe').textContent = `Playing as ${ME.name} (rating ${ME.rating}, ${ME.wins}-${ME.losses}-${ME.draws}).`;
+  }
+}
+async function refreshMe() {
+  try { const r = await api('/api/me'); ME = r.me; MAIL = r.mail; } catch { ME = null; }
+  renderAccount();
+}
+function setMe(r) { ME = r.me; renderAccount(); }
+$('btnLogin').onclick = async () => {
+  try { setMe(await api('/api/login', { name: $('liName').value.trim(), password: $('liPass').value })); $('liPass').value = ''; showTab('ranked'); lobbyMsg(`Logged in as ${ME.name}.`, true); }
+  catch (e) { lobbyMsg(e.message); }
+};
+$('liPass').onkeydown = e => { if (e.key === 'Enter') $('btnLogin').click(); };
+$('btnSignup').onclick = async () => {
+  try { setMe(await api('/api/signup', { name: $('suName').value.trim(), email: $('suEmail').value.trim(), password: $('suPass').value })); $('suPass').value = ''; showTab('ranked'); lobbyMsg(`Welcome, ${ME.name}!`, true); }
+  catch (e) { lobbyMsg(e.message); }
+};
+$('btnLogout').onclick = async () => { await api('/api/logout', {}).catch(() => { }); ME = null; queueOn = false; renderAccount(); showTab('ranked'); };
+$('lnkForgot').onclick = e => { e.preventDefault(); $('forgotBox').classList.toggle('hidden'); };
+$('btnForgot').onclick = async () => {
+  try { const r = await api('/api/forgot', { email: $('fgEmail').value.trim() }); lobbyMsg(r.msg, true); } catch (e) { lobbyMsg(e.message); }
+};
+$('btnChangePw').onclick = async () => {
+  try { await api('/api/password', { old: $('cpOld').value, password: $('cpNew').value }); $('cpOld').value = $('cpNew').value = ''; lobbyMsg('Password changed. Other devices were logged out.', true); }
+  catch (e) { lobbyMsg(e.message); }
+};
+let resetToken = null;
+$('btnReset').onclick = async () => {
+  try { setMe(await api('/api/reset', { token: resetToken, password: $('rsPass').value })); $('resetBox').classList.add('hidden'); lobbyMsg('New password saved. You are logged in.', true); showTab('ranked'); }
+  catch (e) { lobbyMsg(e.message); }
+};
+
+// ------------------------------------------------------------------ ranked
+async function queueLoop() {
+  let v = 0;
+  while (queueOn && !sess) {
+    let r;
+    try { r = await api(`/api/queue?v=${v}`); } catch (e) { lobbyMsg(e.message); queueOn = false; break; }
+    v = r.v;
+    if (r.game) { queueOn = false; renderQueue(); enterRoom(r.game); return; }
+    if (!r.queued) { queueOn = false; break; }
+    $('queueInfo').textContent = `Searching… ${r.waited || 0}s · ${r.inQueue} in the queue`;
+  }
+  renderQueue();
+}
+function renderQueue() {
+  $('btnQueue').classList.toggle('hidden', queueOn);
+  $('btnUnqueue').classList.toggle('hidden', !queueOn);
+  if (!queueOn) $('queueInfo').textContent = '';
+}
+$('btnQueue').onclick = async () => {
+  try {
+    const r = await api('/api/queue/join', { team: teamOut() });
+    if (r.room) { enterRoom(r); return; }   // already in a ranked battle: go back to it
+    queueOn = true; renderQueue(); $('queueInfo').textContent = 'Searching…'; queueLoop();
+  } catch (e) { lobbyMsg(e.message); }
+};
+$('btnUnqueue').onclick = async () => { queueOn = false; renderQueue(); await api('/api/queue/leave', {}).catch(() => { }); };
+
+// ------------------------------------------------------------------ friendly + practice
+$('pname').value = localStorage.getItem('mppvp_name') || '';
+$('pname').oninput = () => localStorage.setItem('mppvp_name', $('pname').value);
+$('btnCreate').onclick = async () => {
+  try {
+    const r = await api('/api/create', { name: $('pname').value, team: teamOut() });
+    enterRoom(r);
+    $('waitBox').classList.remove('hidden');
+    $('waitCode').textContent = r.room;
+    $('shareLink').value = `${location.origin}${location.pathname}?room=${r.room}`;
+  } catch (e) { lobbyMsg(e.message); }
+};
+$('btnJoin').onclick = async () => {
+  try { enterRoom(await api('/api/join', { room: $('joinCode').value.trim().toUpperCase(), name: $('pname').value, team: teamOut() })); }
+  catch (e) { lobbyMsg(e.message); }
+};
+$('btnCopy').onclick = () => { navigator.clipboard.writeText($('shareLink').value); $('btnCopy').textContent = 'COPIED'; };
+$('btnAI').onclick = async () => {
+  try { enterRoom(await api('/api/create', { name: $('pname').value, team: teamOut(), vsai: true, aiTeam: randomTeam() })); }
+  catch (e) { lobbyMsg(e.message); }
+};
+
+// battle buttons
+// leaving a finished battle: forget the saved session first, or boot would resume straight back into the room
+$('btnLobby').onclick = () => { sessionStorage.removeItem('mppvp_sess'); history.replaceState(null, '', location.pathname + '#' + (ranked ? 'ranked' : curTab)); location.reload(); };
+$('btnForfeit').onclick = async () => { if (sess && confirm('Forfeit this battle?')) await api('/api/forfeit', { room: sess.room }, sess.token).catch(() => { }); };
+$('btnCancel').onclick = () => { pickMove = null; renderActions(); };
+
+// ------------------------------------------------------------------ leaderboard (live)
+async function boardLoop() {
+  let v = 0;
+  for (;;) {
+    let r;
+    try { r = await api(`/api/leaderboard?v=${v}`); } catch { await sleep(5000); continue; }
+    v = r.v;
+    $('boardInfo').textContent = `${r.players} ranked players · ${r.live} battles live · ${r.inQueue} searching${r.myRank ? ` · you are #${r.myRank}` : ''}`;
+    $('boardBody').innerHTML = r.top.length ? r.top.map(u => `<tr class="${u.me ? 'me' : ''}"><td>${u.rank}</td><td>${esc(u.name)}</td><td>${u.rating}</td><td>${u.wins}</td><td>${u.losses}</td><td>${u.draws}</td></tr>`).join('')
+      : '<tr><td colspan="6" class="note">No ranked games yet. Be the first!</td></tr>';
+    if (ME) { const mine = r.top.find(u => u.me); if (mine && mine.rating !== ME.rating) refreshMe(); }
+  }
+}
+
+// ------------------------------------------------------------------ admin
+const when = t => new Date(t * 1000).toLocaleString();
+async function adminSearch() {
+  try {
+    const r = await api(`/api/admin/users?q=${encodeURIComponent($('adQ').value.trim())}`);
+    $('adUsers').innerHTML = r.users.map(u => `<tr class="${u.banned ? 'banned' : ''}"><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${u.rating}</td><td>${u.wins}-${u.losses}-${u.draws}</td>
+      <td>${esc(u.ip)}${u.ipBanned ? ' (blocked)' : ''}</td><td>${u.banned ? 'BANNED' + (u.reason ? ': ' + esc(u.reason) : '') : 'ok'}</td>
+      <td class="acts"><button class="btn small" data-ad="matches" data-u="${esc(u.name)}">MATCHES</button>
+      ${u.banned ? `<button class="btn small" data-ad="unban" data-u="${esc(u.name)}">UNBAN</button>` : `<button class="btn small danger" data-ad="ban" data-u="${esc(u.name)}">BAN</button>`}
+      <button class="btn small" data-ad="reset_rating" data-u="${esc(u.name)}">RESET RATING</button>
+      <button class="btn small" data-ad="set_rating" data-u="${esc(u.name)}">SET RATING</button>
+      <button class="btn small" data-ad="void_all" data-u="${esc(u.name)}">VOID ALL GAMES</button></td></tr>`).join('') || '<tr><td colspan="7" class="note">No players found.</td></tr>';
+    adminMatches('');
+    const l = await api('/api/admin/log');
+    $('adLog').innerHTML = l.log.map(x => `<div>${when(x.at)} · ${esc(x.admin)} · ${esc(x.action)} · ${esc(x.detail)}</div>`).join('') || 'Nothing yet.';
+  } catch (e) { lobbyMsg(e.message); }
+}
+async function adminMatches(user) {
+  const r = await api(`/api/admin/matches?user=${encodeURIComponent(user)}`);
+  $('adMatchTitle').textContent = user ? `Ranked matches of ${user}` : 'Recent ranked matches';
+  $('adMatches').innerHTML = r.matches.map(m => `<tr class="${m.voided ? 'banned' : ''}"><td>${m.id}</td><td>${when(m.at)}</td><td>${esc(m.p0)}</td><td>${esc(m.p1)}</td>
+    <td>${m.winner === -1 ? 'draw' : esc(m.winner === 0 ? m.p0 : m.p1) + ' won'} (${esc(m.how)})</td><td>${m.d0 > 0 ? '+' : ''}${m.d0} / ${m.d1 > 0 ? '+' : ''}${m.d1}</td>
+    <td>${m.voided ? 'voided' : `<button class="btn small" data-ad="void_match" data-m="${m.id}">VOID</button>`}</td></tr>`).join('') || '<tr><td colspan="7" class="note">No matches.</td></tr>';
+}
+$('adSearch').onclick = adminSearch;
+$('adQ').onkeydown = e => { if (e.key === 'Enter') adminSearch(); };
+document.addEventListener('click', async ev => {
+  const b = ev.target.closest('[data-ad]');
+  if (!b) return;
+  const action = b.dataset.ad, user = b.dataset.u || '';
+  if (action === 'matches') return adminMatches(user).catch(e => lobbyMsg(e.message));
+  const body = { action, user };
+  if (action === 'ban') {
+    const reason = prompt(`Ban ${user}? Reason (shown to them when they try to log in):`, 'cheating');
+    if (reason === null) return;
+    body.reason = reason;
+    body.ipBan = confirm(`Also block new sign-ups from ${user}'s last IP address?`);
+  } else if (action === 'set_rating') {
+    const r = prompt(`New rating for ${user}:`, '1000');
+    if (r === null) return;
+    body.rating = +r;
+  } else if (action === 'void_match') {
+    if (!confirm(`Void match ${b.dataset.m}? Both players' rating change and win/loss are undone.`)) return;
+    body.match = +b.dataset.m;
+  } else if (!confirm(`${action.replace(/_/g, ' ')}: ${user}?`)) return;
+  try { const r = await api('/api/admin', body); lobbyMsg(r.done, true); adminSearch(); } catch (e) { lobbyMsg(e.message); }
+});
+
+// ------------------------------------------------------------------ boot
+(async function boot() {
+  DEX = await api('/api/dex');
+  FX = await fetch('fx/fx.json').then(r => r.json()).catch(() => ({}));
+  MONS = await fetch('mons/mons.json').then(r => r.json()).catch(() => ({}));
+  loadTeams();
+  renderTeams();
+  await refreshMe();
+  boardLoop();
+  const q = new URLSearchParams(location.search);
+  const hash = location.hash.slice(1);
+  if (hash.startsWith('reset=')) {
+    resetToken = hash.slice(6);
+    history.replaceState(null, '', location.pathname);
+    showTab('account');
+    $('resetBox').classList.remove('hidden');
+    return;
+  }
+  if (q.get('room')) { showTab('friendly'); $('joinCode').value = q.get('room').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5); }
+  else showTab(['ranked', 'friendly', 'practice', 'builder', 'board', 'account', 'admin'].includes(hash) ? hash : 'ranked');
+  const s = JSON.parse(sessionStorage.getItem('mppvp_sess') || 'null');
+  if (s && !q.get('room')) { sess = s; $('roomTag').textContent = `ROOM ${s.room}`; $('roomTag').classList.remove('hidden'); poll(); }
+})();

@@ -1,0 +1,7 @@
+target/
+target_*/
+dist/
+.claude/
+.git/
+data/local_db.json*
+server.log
