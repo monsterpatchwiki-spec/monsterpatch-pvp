@@ -6,7 +6,9 @@ const HOUSE_ICON = { Fireborn: 1, Atlantian: 2, Overgrowth: 3, Whimsical: 4, Nig
 // moveShade.png slice per house (same order as the game's house sheet); 9 = grey (on cooldown), 10 = cream
 const SHADE = { Fireborn: 0, Atlantian: 1, Overgrowth: 2, Whimsical: 3, Nightwatch: 4, Brawler: 5, Dragoon: 6, Mystic: 7, Ironclad: 8, Normal: 10 };
 const DARK = new Set(['Fireborn', 'Nightwatch', 'Atlantian', 'Dragoon', 'Brawler', 'Ironclad']);
-const SLOT_NAME = { 2: 'Front left', 4: 'Front right', 1: 'Back left', 3: 'Back right' };
+// slots 1/3 are the back rings, 2/4 the front; 1/2 the top row, 3/4 the bottom row
+const SLOT_NAME = { 1: 'Top back', 2: 'Top front', 3: 'Bottom back', 4: 'Bottom front' };
+const DEFAULT_SLOTS = [1, 2, 3, 4];
 const STATS = ['HP', 'ATK', 'MAG', 'DEF', 'RES', 'SPD'];
 
 let DEX = null;
@@ -56,8 +58,8 @@ function renderTeam() {
   v.innerHTML = team.filter(s => s.mon).map((s, i) => {
     const e = entryOf(s);
     const sprite = e ? e.sprite : '';
-    const slotSel = `<select data-i="${i}" class="slotSel">${[2, 4, 1, 3].map(x => `<option value="${x}" ${(s.slot || [2, 4, 1, 3][i]) == x ? 'selected' : ''}>${SLOT_NAME[x]}</option>`).join('')}</select>`;
-    return `<div class="tcard"><div><img src="${sprite}" alt=""></div><div>
+    const slotSel = `<select data-i="${i}" class="slotSel">${[1, 2, 3, 4].map(x => `<option value="${x}" ${(s.slot || DEFAULT_SLOTS[i]) == x ? 'selected' : ''}>${SLOT_NAME[x]}</option>`).join('')}</select>`;
+    return `<div class="tcard" style="order:${s.slot || DEFAULT_SLOTS[i]}"><div><img src="${sprite}" alt=""></div><div>
       <b>${esc(e ? e.key : s.mon)}</b> <span class="houses">${e ? houseIcons(e.houses) : ''}</span>${e ? '' : ' <span class="msg">not in battle data</span>'}
       <div class="chips">${(s.moves || []).filter(Boolean).map(m => `<span class="chip" data-tip="${esc(moveInfo(m))}">${esc(m)}</span>`).join('')}</div>
       <div class="chips">${(s.passives || []).filter(Boolean).map(p => `<span class="chip" data-tip="${esc(passiveInfo(p))}">${esc(p)}</span>`).join('')}</div>
@@ -67,7 +69,7 @@ function renderTeam() {
   v.querySelectorAll('.slotSel').forEach(sel => sel.onchange = () => {
     const i = +sel.dataset.i, x = +sel.value;
     const live = team.filter(s => s.mon);
-    const cur = live.map((s, k) => s.slot || [2, 4, 1, 3][k]);
+    const cur = live.map((s, k) => s.slot || DEFAULT_SLOTS[k]);
     const other = cur.indexOf(x);
     if (other >= 0 && other !== i) live[other].slot = cur[i];
     live[i].slot = x;
@@ -123,7 +125,7 @@ function loadSquadText(t) {
 $('btnRandom').onclick = () => { team = randomTeam(); saveTeam(); renderTeam(); };
 $('pname').value = localStorage.getItem('mppvp_name') || '';
 $('pname').oninput = () => localStorage.setItem('mppvp_name', $('pname').value);
-function teamOut() { return (team || []).filter(s => s.mon).map((s, i) => ({ ...s, slot: s.slot || [2, 4, 1, 3][i] })); }
+function teamOut() { return (team || []).filter(s => s.mon).map((s, i) => ({ ...s, slot: s.slot || DEFAULT_SLOTS[i] })); }
 
 $('btnCreate').onclick = async () => {
   try {
@@ -219,7 +221,7 @@ let tick = 0, lastTick = 0;
     if (!sp._sheet) return;
     if (sp._pose && performance.now() < sp._poseEnd) { setFrame(sp, sp._pose[tick % sp._pose.length]); return; }
     sp._pose = null;
-    setFrame(sp, sp.parentElement.classList.contains('fainted') ? 5 : (Math.floor(tick / 2) + k) % 4);
+    setFrame(sp, sp.parentElement.classList.contains('fainted') ? 5 : (Math.floor(tick / 3) + k) % 4); // 0.3 s per idle frame (the game's DexIdleFrameTime)
   });
 })(0);
 const BUFF_ORDER = ['REGEN', 'ATK UP', 'MAG UP', 'DEF UP', 'RES UP', 'HASTE', 'EVADE', 'INVINCIBLE', 'HEXPROOF'];
@@ -246,7 +248,7 @@ function renderMon(m) {
     el = document.createElement('div');
     el.className = 'mon ' + (mine ? 'mine' : 'foe');
     el.dataset.i = m.i;
-    el.innerHTML = `<div class="mini"><div class="hp"></div></div><div class="sprite"></div>`;
+    el.innerHTML = `<div class="mini"><div class="hp"></div><div class="sh"></div></div><div class="sprite"></div>`;
     const sp = el.querySelector('.sprite');
     sp._sheet = sheetOf(m);
     if (sp._sheet) { sp.style.backgroundImage = `url("${sp._sheet.url}")`; sizeSprite(sp); setFrame(sp, 0); }
@@ -267,7 +269,7 @@ function renderMon(m) {
   hud.querySelector('.nm').textContent = m.name;
   const p = Math.max(0, m.pct);
   for (const hp of [el.querySelector('.hp'), hud.querySelector('.hp')]) { hp.style.width = p + '%'; hp.style.background = hpColor(p); }
-  hud.querySelector('.sh').style.width = Math.min(100, m.shieldPct) + '%';
+  for (const sh of [el.querySelector('.sh'), hud.querySelector('.sh')]) sh.style.width = Math.min(100, m.shieldPct) + '%';
   hud.querySelector('.hptext').textContent = (mine ? `${m.hp}/${m.maxhp}` : `${m.pct}%`) + (m.shieldPct > 0 ? (mine ? ` +${m.shield}` : ` +${m.shieldPct}%`) : '');
   hud.querySelector('.meter div').style.width = Math.min(100, m.meter) + '%';
   hud.querySelector('.status').innerHTML = m.buffs.map(([n, d]) => statusIcon(n, d, true)).join('') + m.debuffs.map(([n, d]) => statusIcon(n, d, false)).join('');
@@ -330,14 +332,16 @@ function showDiffs(prev, next) {
   next.mons.forEach((m, i) => {
     const o = prev && prev.mons[i]; if (!o) return;
     const mine = m.side === me();
-    const dv = mine ? m.hp - o.hp : Math.round((m.pct - o.pct) * 10) / 10;
-    const unit = mine ? '' : '%';
+    // exact numbers for both sides (hpRaw / shieldRaw); the foe's HP still shows as % on its card
+    const dv = (m.hpRaw ?? m.hp) - (o.hpRaw ?? o.hp);
+    const ds = (m.shieldRaw ?? m.shield) - (o.shieldRaw ?? o.shield);
+    const pctOf = x => mine ? '' : ` (${Math.round(Math.abs(x) * 1000 / (m.maxhpRaw || 1)) / 10}%)`;
     let k = 0;
-    if (dv < 0) { anim(i, 'hit'); pose(i, [4, 5], 300); floatText(i, `${dv}${unit}`, 'dmg', 0); logLine(`${owner(m)} ${esc(m.name)} lost ${-dv}${unit} HP.`); any = true; k++; }
-    if (dv > 0) { floatText(i, `+${dv}${unit}`, 'heal', 0); logLine(`${owner(m)} ${esc(m.name)} healed ${dv}${unit} HP.`); any = true; k++; }
-    const ds = mine ? m.shield - o.shield : Math.round((m.shieldPct - o.shieldPct) * 10) / 10;
-    if (ds > 0) { floatText(i, `+${ds}${unit} shield`, 'shield', 250 * k++); any = true; }
-    if (ds < 0 && dv === 0) { anim(i, 'hit'); floatText(i, `${ds}${unit} shield`, 'shield', 0); any = true; k++; }
+    if (dv < 0 || (ds < 0 && dv === 0)) { anim(i, 'hit'); pose(i, [4, 5], 300); }
+    if (ds < 0) { floatText(i, `${ds}`, 'shield', 0); logLine(`${owner(m)} ${esc(m.name)}'s shield took <b>${-ds}</b> damage.`); any = true; k++; }
+    if (dv < 0) { floatText(i, `${dv}`, 'dmg', 220 * k++); logLine(`${owner(m)} ${esc(m.name)} took <b>${-dv}</b> damage${pctOf(dv)}.`); any = true; }
+    if (dv > 0) { floatText(i, `+${dv}`, 'heal', 220 * k++); logLine(`${owner(m)} ${esc(m.name)} healed <b>${dv}</b> HP${pctOf(dv)}.`); any = true; }
+    if (ds > 0) { floatText(i, `+${ds} shield`, 'shield', 220 * k++); logLine(`${owner(m)} ${esc(m.name)} gained <b>${ds}</b> shield.`); any = true; }
     const oldB = new Set(o.buffs.map(x => x[0])), oldD = new Set(o.debuffs.map(x => x[0]));
     for (const [n] of m.buffs) if (!oldB.has(n)) { floatText(i, '▲ ' + n, 'st', 250 * k++); logLine(`${owner(m)} ${esc(m.name)} gained ${n}.`); any = true; }
     for (const [n] of m.debuffs) if (!oldD.has(n)) { floatText(i, '▼ ' + n, 'st', 250 * k++); logLine(`${owner(m)} ${esc(m.name)} got ${n}.`); any = true; }
@@ -427,6 +431,7 @@ function renderOrder() {
 function renderActions() {
   const mv = $('moves'), title = $('actTitle');
   document.querySelectorAll('.mon, .hud').forEach(e => e.classList.remove('targetable'));
+  clearMults();
   $('btnCancel').classList.toggle('hidden', !pickMove);
   if (over != null && !busy) { title.textContent = 'Battle over.'; mv.innerHTML = ''; $('btnForfeit').classList.add('hidden'); $('btnLobby').classList.remove('hidden'); return; }
   if (busy || !need || !state) { title.textContent = busy ? '…' : 'Waiting…'; mv.innerHTML = ''; renderOrder(); return; }
@@ -451,7 +456,41 @@ function renderActions() {
       ${HOUSE_ICON[d.house] ? `<img class="hi" src="assets/House_${HOUSE_ICON[d.house]}.png" alt="">` : ''}
     </button><small>${pw} · ${m.target}${d.cd ? ' · CD ' + d.cd : ''}</small></div>`;
   }).join('');
-  mv.querySelectorAll('.mv').forEach(b => b.onclick = () => chooseMove(+b.dataset.idx));
+  mv.querySelectorAll('.mv').forEach(b => {
+    const m = need.moves.find(x => x.idx === +b.dataset.idx);
+    b.onclick = () => chooseMove(+b.dataset.idx);
+    b.onmouseenter = () => showMults(m);
+    b.onmouseleave = () => pickMove ? showMults(pickMove) : clearMults();
+  });
+  if (pickMove) showMults(pickMove); else clearMults();
+}
+// house effectiveness, same rule as the engine (Game::house_mult): x2 counts as x1 if the target shares the move's house,
+// x4 shows as x3 and x0.25 as x0.33 (the game's DoubleWeak / DoubleResist multipliers)
+function houseMult(att, defs) {
+  if (!defs || !defs.length) return 1;
+  let m = 1;
+  for (const d of defs) { let b = (DEX.chart[att] || {})[d] ?? 1; if (b === 2 && defs.includes(att)) b = 1; m *= b; }
+  return m === 4 ? 3 : m === 0.25 ? 0.33 : m;
+}
+// the game's badges (ui/houseEffectivePercents.png, 40x16 cells): [cell x, cell y, centre of the art in its cell]
+const MULT_CELL = { 2: [0, 0, 31], 3: [40, 0, 31], 0.5: [0, 16, 26.5], 0.33: [40, 16, 22.5] };
+function clearMults() { document.querySelectorAll('.mult').forEach(e => e.remove()); }
+/// show the multiplier badge over every mon this move would hit (single target: its legal targets; spread: all living foes)
+function showMults(m) {
+  clearMults();
+  const d = DEX.moves[m.name];
+  if (!d || d.type !== 'Damage' || !state) return;
+  const hits = m.targets && m.targets.length ? m.targets : state.mons.filter(x => x.side !== me() && x.alive).map(x => x.i);
+  const u = unit();
+  for (const i of hits) {
+    const t = state.mons[i], c = MULT_CELL[houseMult(d.house, t.houses)], el = monEl(i);
+    if (!c || !el) continue;
+    const b = document.createElement('div');
+    b.className = 'mult';
+    Object.assign(b.style, { width: 40 * u + 'px', height: 16 * u + 'px', backgroundSize: `${80 * u}px ${32 * u}px`,
+      backgroundPosition: `${-c[0] * u}px ${-c[1] * u}px`, translate: `${-c[2] / 40 * 100}% 0` });
+    el.appendChild(b);
+  }
 }
 async function chooseMove(idx) {
   const m = need.moves.find(x => x.idx === idx);

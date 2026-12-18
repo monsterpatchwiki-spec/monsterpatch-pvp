@@ -92,7 +92,7 @@ fn tgt_name(t: Tgt) -> &'static str {
 }
 
 // ------------------------------------------------------------------ teams
-const DEFAULT_SLOTS: [u8; 4] = [2, 4, 1, 3]; // front-left, front-right, back-left, back-right
+const DEFAULT_SLOTS: [u8; 4] = [1, 2, 3, 4]; // top back, top front, bottom back, bottom front
 
 fn grade(s: &str) -> f64 {
     match s { "A" => 0.9, "B" => 0.85, "C" => 0.8, "D" => 0.75, _ => 1.0 }
@@ -234,6 +234,8 @@ fn mon_view(b: &B, i: usize, viewer: usize) -> Value {
         "maxhp": if own { m.maxhp } else { 100 },
         "shield": if own { json!(m.shield) } else { json!(pct(m.shield)) },
         "pct": pct(m.hp), "shieldPct": pct(m.shield),
+        // exact numbers for both sides, so damage shows as a number like in the game (user, Dec 18)
+        "hpRaw": m.hp, "shieldRaw": m.shield, "maxhpRaw": m.maxhp,
         "buffs": buffs, "debuffs": debuffs, "meter": (m.meter * 10.0).round() / 10.0,
         "moves": moves, "passives": passives, "item": item,
         "stats": if own { json!(m.spec.stats) } else { Value::Null },

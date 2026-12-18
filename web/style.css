@@ -54,8 +54,8 @@ main#battle { padding: 8px 16px; max-width: 1500px; margin: 0 auto; }
 .mon { position: absolute; transform: translate(-50%, -100%); transition: left .5s ease, top .5s ease, opacity .5s, filter .5s; display: flex; flex-direction: column; align-items: center; cursor: default; }
 .mon .sprite { display: block; image-rendering: pixelated; background-size: 400% 300%; background-repeat: no-repeat; }
 .mon.foe .sprite { transform: scaleX(-1); }
-.mon .mini { width: 34px; height: 5px; background: #4a3b36; border: 1px solid var(--black); border-radius: 3px; overflow: hidden; margin-bottom: 3px; }
-.mon .mini .hp { height: 100%; transition: width .4s ease-out, background .4s; }
+.mon .mini { position: relative; width: 34px; height: 5px; background: #4a3b36; border: 1px solid var(--black); border-radius: 3px; overflow: hidden; margin-bottom: 3px; }
+.mon .mini .hp { position: absolute; left: 0; top: 0; height: 100%; transition: width .4s ease-out, background .4s; }
 .mon.fainted, .hud.fainted { opacity: .28; filter: grayscale(1); }
 .mon.active .mini { box-shadow: 0 0 0 2px var(--yellow), 0 0 8px var(--yellow); }
 .mon.active .sprite { filter: drop-shadow(0 0 4px #fff3a8); }
@@ -82,7 +82,9 @@ main#battle { padding: 8px 16px; max-width: 1500px; margin: 0 auto; }
 .hud .houses img { width: 14px; height: 14px; }
 .hud .bar { position: relative; height: 9px; background: #4a3b36; border: 2px solid var(--black); border-radius: 5px; overflow: hidden; margin-top: 2px; }
 .hud .bar .hp { position: absolute; left: 0; top: 0; bottom: 0; transition: width .4s ease-out, background .4s; }
-.hud .bar .sh { position: absolute; left: 0; top: 0; height: 3px; background: var(--blue); transition: width .6s ease; }
+/* shield: grey over the HP bar, as a share of max HP */
+.hud .bar .sh, .mon .mini .sh { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(176, 184, 189, .9); border-right: 1px solid #6f777c; transition: width .4s ease-out; pointer-events: none; }
+.mon .mini .sh { border-right: 0; }
 .hud .hptext { font-size: 10px; white-space: nowrap; }
 .hud .meter { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; }
 .hud .meter div { height: 100%; background: var(--yellow); transition: width .4s; }
@@ -126,3 +128,7 @@ main#battle { padding: 8px 16px; max-width: 1500px; margin: 0 auto; }
 .mv:disabled .nm { opacity: .55; }
 .tip { position: fixed; z-index: 9999; max-width: 320px; background: var(--black); color: var(--white); border: 2px solid var(--yellow); border-radius: 8px; padding: 8px 10px; font-size: 12px; pointer-events: none; }
 @media (max-width: 1000px) { .arena-wrap { grid-template-columns: 1fr; } .log { height: 200px; } main#lobby { grid-template-columns: 1fr; } .moves { grid-template-columns: repeat(2, 1fr); } }
+
+/* house effectiveness badge over a mon the hovered / picked move would hit */
+.mult { position: absolute; left: 50%; bottom: 100%; margin-bottom: 4px; background: url(ui/houseEffectivePercents.png) no-repeat; image-rendering: pixelated; pointer-events: none; z-index: 5; animation: multBob .9s ease-in-out infinite; }
+@keyframes multBob { 0%, 100% { margin-bottom: 4px } 50% { margin-bottom: 7px } }
