@@ -24,8 +24,11 @@ let ranked = false, clock = null, result = null, endHow = '';
 
 // ------------------------------------------------------------------ helpers
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-// catching up (page reload / many queued events): skip the waits
-const wait = ms => sleep(queue.length > 6 ? 0 : ms);
+// catching up after a page reload: events that happened before this page loaded play without waits.
+// New events (your move plus the AI's turns that follow it) always play at normal speed.
+let played = 0, catchUpTo = 0, firstPoll = true;
+const fast = () => played <= catchUpTo;
+const wait = ms => sleep(fast() ? 0 : ms);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 // every POST carries X-MP (the server refuses POSTs without it: CSRF guard); room calls carry the room token in a header
 async function api(path, body, roomToken) {
@@ -67,6 +70,7 @@ async function poll() {
     catch (e) { if (/no such room|not a player/.test(e.message)) { sessionStorage.removeItem('mppvp_sess'); $('roomTag').classList.add('hidden'); lobbyMsg('That battle has ended or the server restarted.'); sess = null; return; } await sleep(1500); continue; }
     ver = r.v; players = r.players; over = r.over; ranked = r.ranked; clock = r.clock ? { side: r.clock.side, until: Date.now() + r.clock.ms } : null; result = r.result; endHow = r.how;
     if (r.started && $('battle').classList.contains('hidden')) showBattle();
+    if (firstPoll) { firstPoll = false; catchUpTo = r.events.length - 1; }   // replay all but the newest at once
     if (r.events.length) { seen += r.events.length; queue.push(...r.events); }
     need = r.need;
     runQueue();
@@ -252,7 +256,7 @@ function floatText(i, text, cls, delay = 0) {
     setTimeout(() => f.remove(), 1600);
   }, at - now);
 }
-async function banner(text, ms = 900) { if (queue.length > 6) return; const b = $('banner'); b.textContent = text; b.classList.add('show'); await sleep(ms); b.classList.remove('show'); }
+async function banner(text, ms = 900) { if (fast()) return; const b = $('banner'); b.textContent = text; b.classList.add('show'); await sleep(ms); b.classList.remove('show'); }
 function anim(i, cls) { const el = cls === 'hit' ? (monEl(i) && monEl(i).querySelector('.sprite')) : monEl(i); if (!el) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); setTimeout(() => el.classList.remove(cls), 600); }
 function logLine(html, cls = '') { const l = $('log'); const d = document.createElement('div'); if (cls) d.className = cls; d.innerHTML = html; l.appendChild(d); l.scrollTop = l.scrollHeight; }
 const owner = m => m.side === me() ? 'Your' : "Foe's";
@@ -293,6 +297,7 @@ async function runQueue() {
   renderActions();
   while (queue.length) {
     const ev = queue.shift();
+    played++;
     const info = ev.info, next = ev.state;
     const prev = state;
     if (info.t === 'start') {
@@ -332,7 +337,7 @@ async function runQueue() {
       const fxTargets = list => { const l = dmgMove ? list.filter(i => i !== info.actor) : list;
         return l.length ? l : (tg && tg.i !== info.actor ? [tg.i] : (mv && mv.target === 'Self' ? [info.actor] : [])); };
       let from = prev;
-      if (ev.hits && prev && queue.length <= 6) {
+      if (ev.hits && prev && !fast()) {
         // multi-hit move: play each hit on its own (state after each hit; statuses and the rest come with the final state)
         for (const snap of ev.hits) {
           const mid = { ...prev, mons: prev.mons.map((m, k) => {
@@ -352,7 +357,7 @@ async function runQueue() {
       } else {
         const fxOn = fxTargets(changed(prev, next));
         fxOn.forEach((i, k) => playFx(info.move, i, k * 60));
-        if (fxOn.length && queue.length <= 6) await wait(FX_MS * 3);
+        if (fxOn.length && !fast()) await wait(FX_MS * 3);
       }
       showDiffs(from, next, info.actor);
       // a damage move that changed nothing on its picked target: it missed or was blocked (EVADE, INVINCIBLE, ...)
@@ -361,7 +366,7 @@ async function runQueue() {
         if (o.alive && o.pct === tg.pct && o.shieldPct === tg.shieldPct) { floatText(info.target, 'MISS', 'st'); logLine(`${owner(tg)} ${esc(tg.name)} avoided the attack!`); }
       }
       renderState(next);
-      await wait(queue.length > 6 ? 120 : 750);
+      await wait(750);
     } else if (info.t === 'end') {
       showDiffs(prev, next);
       renderState(next);
