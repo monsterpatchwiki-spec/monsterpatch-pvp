@@ -32,8 +32,8 @@ function modelToSquad(m) {
   if (!e) return null;
   const g = growthOf(e, m);
   return {
-    nickname: '', level: 100, sparkle: e.sparkly, mon: e.builderName, item: m.item || '', vibe: vibeLabel(m.vibe), slot: m.slot,
-    moves: m.moves.slice(0, 4), passives: [m.start, ...rowPassives(e, m)].filter(Boolean),
+    nickname: m.nick || '', level: 100, sparkle: e.sparkly, mon: e.builderName, item: m.item || '', vibe: vibeLabel(m.vibe), slot: m.slot,
+    moves: m.moves.filter(Boolean).slice(0, 4), passives: [m.start, ...rowPassives(e, m)].filter(Boolean),
     stats: Object.fromEntries(STATS.map(s => [s, { grade: m.grades[s] || 'S', growth: String(g[s]) }])),
   };
 }
@@ -81,7 +81,7 @@ function squadToModel(s, i) {
   for (const r of rows) if (!picks[r.level]) picks[r.level] = r.kind === 'move' ? rowOpts(r)[0] : r.kind === 'passive' ? rowOpts(r)[0] : r.options[0];
   const vibe = String(s.vibe || '').split(/\s/)[0];
   return {
-    key: e.key, slot: +s.slot || DEFAULT_SLOTS[i], item: up(s.item) === 'NONE' ? '' : up(s.item),
+    key: e.key, nick: String(s.nickname || '').slice(0, 20), slot: +s.slot || DEFAULT_SLOTS[i], item: up(s.item) === 'NONE' ? '' : up(s.item),
     vibe: DEX.vibes.some(v => v.name === vibe) ? vibe : '', start: start || e.growth.startPassives[0], picks,
     moves: moves.filter(m => learnedMoves(e, { picks }).includes(m)).slice(0, 4),
     grades: Object.fromEntries(STATS.map(st => [st, GRADES[((s.stats || {})[st] || {}).grade] ? s.stats[st].grade : 'S'])),
@@ -125,8 +125,7 @@ function statsOf(e, m) {
   return out;
 }
 
-// ------------------------------------------------------------------ UI
-let bModels = [];      // the team being edited, as models
+let bModels = [];      // the team being edited, as models (one per filled slot)
 function bLoad() {
   const t = activeTeam();
   bModels = (t ? t.squad : []).filter(s => s && s.mon).map(squadToModel);
@@ -134,97 +133,263 @@ function bLoad() {
 function bSave() {
   const t = activeTeam();
   if (!t) return;
-  t.squad = bModels.filter(m => m.key).map(modelToSquad);
+  t.squad = bModels.filter(m => m.key).sort((a, b) => a.slot - b.slot).map(modelToSquad);
   saveTeams();
   renderTeams();
 }
-function bProblems() {
-  const out = [];
-  const used = bModels.map(m => m.slot);
-  if (!bModels.length) out.push('Add at least one MoN.');
-  if (new Set(used).size !== used.length) out.push('Two MoNs are in the same position.');
-  bModels.forEach(m => { if (!m.key) out.push(`${m.raw || 'A MoN'} isn't in the battle data (only fully evolved MoNs).`); else if (!m.moves.length) out.push(`${m.key} needs at least one move.`); });
-  return out;
+
+// ------------------------------------------------------------------ UI (the Monsterpatch Squad Builder's layout)
+// Four SLOT cards (slot number = battle position), each with the MoN, SPARKLE, held item, MOVESET,
+// PASSIVES and STATS, then the offensive / defensive matchup tables. Everything stays a legal build:
+// moves and passives come from the level-up rows (one pick per row), passive 1 is the starting
+// passive (own, or bred from another MoN), and growth points are always laid out on the stat rows.
+const TYPE_COLORS = { Fireborn: '#d15c62', Atlantian: '#4b689f', Overgrowth: '#A2BA9C', Whimsical: '#d8bc6a', Nightwatch: '#874185',
+  Mystic: '#DE9996', Dragoon: '#342420', Ironclad: '#808a91', Brawler: '#89514E', Normal: '#eadfc1' };
+const DARK_TYPES = ['Fireborn', 'Nightwatch', 'Atlantian', 'Dragoon', 'Brawler', 'Ironclad'];
+const HOUSES = ['Fireborn', 'Atlantian', 'Overgrowth', 'Whimsical', 'Nightwatch', 'Mystic', 'Dragoon', 'Ironclad', 'Brawler', 'Normal'];
+const ITEM_GROUPS = { house: 'House-Only Items', houseMoves: 'House Move Items', position: 'Position Items', attack: 'Attack Items',
+  battleStart: 'Battle Start Items', turnStart: 'Turn Start Items', onDamaged: 'On Damaged Items' };
+const ITEM_GROUP_OF = {
+  FLAMBERGE: 'house', ICICLE: 'house', 'WHITE LOTUS': 'house', PENDULUM: 'house', ANIMA: 'house', 'HEROIC SASH': 'house', BOMB: 'house', RIBBON: 'house', CLAYMORE: 'house',
+  'METAL PIECE': 'houseMoves', ECTOPLASM: 'houseMoves', 'LIGHTNING SHROOM': 'houseMoves', 'VENOM FANG': 'houseMoves', 'TIDE PEARL': 'houseMoves',
+  FEATHER: 'position', 'TUFT OF FUR': 'position', 'DRAGON SCALE': 'position',
+  'CRYSTAL HORN': 'attack', 'MAGE HAT': 'attack', 'WAR PAINT': 'attack', 'BALL OF FIRE': 'attack',
+  PLUMBERRY: 'turnStart', 'SMOOTH SHELL': 'turnStart', 'WILD MOSS': 'turnStart', 'TIME SHARD': 'turnStart',
+  PEBBLES: 'onDamaged', 'SPIKY URCHIN': 'onDamaged',
+};
+const moveHouse = x => (DEX.moves[x] && DEX.moves[x].house) || 'Normal';
+const typeIcon = h => HOUSE_ICON[h] ? `assets/House_${HOUSE_ICON[h]}.png` : '';
+let tbOpen = null;          // id of the open dropdown list
+
+const modelAt = slot => bModels.find(m => m.slot === slot && m.key);
+const ensureMoves = m => { m.moves = [...(m.moves || [])]; while (m.moves.length < 4) m.moves.push(''); m.moves.length = 4; return m.moves; };
+
+/// can these moves all be equipped together? (the starting move is free, the rest one per move row)
+function movesFit(e, list) {
+  const rest = list.filter(x => x && x !== e.growth.startingMove);
+  return new Set(rest).size === rest.length && !!fitRows(e.growth.rows.filter(r => r.kind === 'move'), rest);
+}
+function setMoves(e, m, list) {
+  ensureMoves(m);
+  const fit = fitRows(e.growth.rows.filter(r => r.kind === 'move'), list.filter(x => x && x !== e.growth.startingMove)) || {};
+  Object.assign(m.picks, fit);
+  m.moves = list;
+}
+/// growth points: give `s` exactly `v` points and keep as many of the other points as still fit the stat rows
+function setGrowth(e, m, s, v) {
+  const rows = e.growth.rows.filter(r => r.kind === 'stat');
+  const g = growthOf(e, m);
+  const others = [];
+  for (const st of STATS) if (st !== s) for (let k = 0; k < g[st]; k++) others.push(st);
+  let fit = null;
+  for (let n = others.length; n >= 0 && !fit; n--) fit = fitRows(rows, [...Array(v).fill(s), ...others.slice(0, n)]);
+  if (!fit) return;
+  for (const r of rows) m.picks[r.level] = fit[r.level] || r.options.find(o => o !== s) || r.options[0];
+}
+const growthMax = (e, s) => e.growth.rows.filter(r => r.kind === 'stat' && r.options.includes(s)).length;
+
+function ddItem(attrs, inner, color, text, disabled) {
+  return `<div class="tb-opt${disabled ? ' off' : ''}" ${attrs} style="background:${color || 'var(--white)'};color:${text || 'var(--black)'}">${inner}</div>`;
+}
+const barLabel = t => `<div class="tb-bar">${esc(t)}</div>`;
+function moveOpt(slot, k, x, disabled) {
+  const h = moveHouse(x), dark = DARK_TYPES.includes(h);
+  return ddItem(`data-tb="move" data-slot="${slot}" data-k="${k}" data-v="${esc(x)}"`,
+    `${h !== 'Normal' && typeIcon(h) ? `<img src="${typeIcon(h)}" alt="">` : ''}<span>${esc(x)}</span>`, TYPE_COLORS[h], dark ? '#eadfc1' : '#342420', disabled);
+}
+function moveDesc(x) {
+  const d = DEX.moves[x];
+  if (!d) return '';
+  const h = d.house === 'Normal' || !d.house ? 'Dragoon' : d.house;
+  return `<div class="tb-desc" style="border-left-color:${TYPE_COLORS[h]}">${d.power} power | ${d.trigger} trigger(s) | ${esc(d.target)} | ${esc(d.scale)} scaling | ${esc(d.house || 'Normal')} ${esc(d.pm)}${d.tag ? ` | ${esc(String(d.tag).replace(/[\[\]]/g, ''))}` : ''}<br>${d.cd} CD | ${esc(d.effect || 'none')}</div>`;
+}
+function passiveDesc(x) {
+  const d = DEX.passives[x];
+  const t = typeof d === 'string' ? d : (d && d.description) || '';
+  return t ? `<div class="tb-desc" style="border-left-color:#874185">${esc(t)}</div>` : '';
 }
 
-function optList(list, cur, blank) {
-  return (blank != null ? `<option value="">${blank}</option>` : '') + list.map(x => `<option value="${esc(x)}" ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('');
+function tbSlot(slot) {
+  const m = modelAt(slot), e = m && entryByKey(m.key);
+  const id = x => `${x}-${slot}`;
+  const open = x => tbOpen === id(x) ? ' open' : '';
+  // ---- MoN picker (searchable, sprites) + sparkle
+  const bases = DEX.entries.filter(x => !x.sparkly);
+  const monList = `<div class="tb-list${open('mon')}" id="${id('mon')}"><div class="tb-search"><input type="text" placeholder="Search mon..." data-tb="search" data-slot="${slot}"></div>
+    ${ddItem(`data-tb="mon" data-slot="${slot}" data-v=""`, 'Clear')}
+    ${bases.map(x => ddItem(`data-tb="mon" data-slot="${slot}" data-v="${esc(x.key)}" data-name="${esc(x.builderName.toLowerCase())}"`, `<img src="${x.sprite}" alt=""><span>${esc(x.builderName)}</span>`)).join('')}</div>`;
+  const head = `<div class="tb-top"><input type="text" placeholder="NICKNAME" maxlength="20" value="${esc(m ? m.nick || '' : '')}" data-tb="nick" data-slot="${slot}" ${m ? '' : 'disabled'}>
+      <span>Lv 100</span><label class="tb-spark"><input type="checkbox" class="sparkle-checkbox" data-tb="sparkle" data-slot="${slot}" ${e && e.sparkly ? 'checked' : ''} ${m ? '' : 'disabled'}> SPARKLE</label></div>`;
+  const sprite = `<div class="tb-sprite" style="${e ? `background-image:url('${e.sprite}')` : ''}"></div>`;
+  const monBox = `<div class="tb-dd"><div class="tb-pick" data-tb="toggle" data-id="${id('mon')}">${e ? `<img src="${e.sprite}" alt="">` : ''}<span>${e ? esc(e.builderName) : 'Select Mon'}</span></div>${monList}</div>`;
+  const items = combatItems();
+  const itemSel = `<select data-tb="item" data-slot="${slot}" ${m ? '' : 'disabled'}><option value="">Held Item</option>${Object.entries(ITEM_GROUPS).map(([g, label]) => {
+    const list = items.filter(x => (ITEM_GROUP_OF[x] || 'battleStart') === g);
+    return list.length ? `<optgroup label="${label}">${list.map(x => `<option value="${esc(x)}" ${m && m.item === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</optgroup>` : '';
+  }).join('')}</select>`;
+  const itemDesc = m && m.item && DEX.items[m.item] ? `<div class="tb-desc">${esc(DEX.items[m.item].description)}</div>` : '';
+  const houses = e ? `<div class="tb-houses">${e.houses.map(h => `<div class="tb-house" style="background:${TYPE_COLORS[h]};color:${DARK_TYPES.includes(h) ? '#eadfc1' : '#342420'}"><img src="${typeIcon(h)}" alt="">${esc(h)}</div>`).join('')}</div>` : '';
+  if (!e) {
+    return `<div class="tb-slot"><div class="tb-title tab-slot">SLOT ${slot} <small>${SLOT_NAME[slot]}</small></div>${head}
+      <div class="tb-spritesec">${sprite}<div class="tb-info">${monBox}${itemSel}</div></div></div>`;
+  }
+  // ---- moveset: starting move + one per move row, with a labeled bar per level
+  const moves = ensureMoves(m);
+  const moveRows = e.growth.rows.filter(r => r.kind === 'move');
+  const moveBoxes = [0, 1, 2, 3].map(k => {
+    const cur = moves[k], h = cur ? moveHouse(cur) : 'Normal', dark = DARK_TYPES.includes(h);
+    const others = moves.filter((x, j) => j !== k && x);
+    const can = x => !others.includes(x) && movesFit(e, [...others, x]);
+    let list = ddItem(`data-tb="move" data-slot="${slot}" data-k="${k}" data-v=""`, 'Clear');
+    list += barLabel('STARTING MOVE') + moveOpt(slot, k, e.growth.startingMove, !can(e.growth.startingMove));
+    for (const r of moveRows) list += barLabel(`LV ${r.level}`) + rowOpts(r).map(x => moveOpt(slot, k, x, !can(x))).join('');
+    return `<div><div class="tb-dd"><div class="tb-pick tb-move" data-tb="toggle" data-id="${id('mv' + k)}" style="background:${cur && h !== 'Normal' ? TYPE_COLORS[h] : 'var(--white)'};color:${cur && dark ? '#eadfc1' : '#342420'}">
+      <span>${esc(cur || `Move ${k + 1}`)}</span>${cur && h !== 'Normal' && typeIcon(h) ? `<img src="${typeIcon(h)}" alt="">` : ''}</div>
+      <div class="tb-list${open('mv' + k)}" id="${id('mv' + k)}">${list}</div></div>${cur ? moveDesc(cur) : ''}</div>`;
+  }).join('');
+  // ---- passives: 1 = starting passive, 2-4 = the passive rows
+  const so = startOptions(e, slot);
+  let startList = barLabel('STARTING PASSIVES') + so.own.map(x => ddItem(`data-tb="start" data-slot="${slot}" data-v="${esc(x)}"`, esc(x))).join('');
+  if (so.bred.length) startList += `<div class="tb-egg">BRED PASSIVES</div>` + so.bred.map(x => ddItem(`data-tb="start" data-slot="${slot}" data-v="${esc(x)}"`, esc(x))).join('');
+  const passRows = e.growth.rows.filter(r => r.kind === 'passive');
+  const pbox = (k, label, cur, list) => `<div><div class="tb-dd"><div class="tb-pick" data-tb="toggle" data-id="${id('ps' + k)}"><span>${esc(cur || label)}</span><small>${esc(label)}</small></div>
+      <div class="tb-list${open('ps' + k)}" id="${id('ps' + k)}">${list}</div></div>${cur ? passiveDesc(cur) : ''}</div>`;
+  const passBoxes = pbox(0, 'Starting passive', m.start, startList) + passRows.map((r, k) =>
+    pbox(k + 1, `Lv ${r.level}`, m.picks[r.level], barLabel(`LV ${r.level}`) + rowOpts(r).map(x => ddItem(`data-tb="pass" data-slot="${slot}" data-lv="${r.level}" data-v="${esc(x)}"`, esc(x))).join(''))).join('');
+  // ---- stats: grade, growth (always a legal layout on the stat rows), bar, value
+  const st = statsOf(e, m), g = growthOf(e, m), total = STATS.reduce((a, s) => a + g[s], 0);
+  const statRows = e.growth.rows.filter(r => r.kind === 'stat').length;
+  const stats = STATS.map(s => `<div class="tb-stat"><span class="k">${s}</span>
+      <select data-tb="grade" data-slot="${slot}" data-st="${s}">${Object.keys(GRADES).map(x => `<option ${m.grades[s] === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
+      <select data-tb="growth" data-slot="${slot}" data-st="${s}">${Array.from({ length: growthMax(e, s) + 1 }, (_, v) => `<option ${g[s] === v ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      <div class="tb-sbar"><div style="width:${Math.max(0, Math.min(100, st[s] / 375 * 100))}%"></div></div><span class="v">${st[s]}</span></div>`).join('');
+  const vibe = `<select data-tb="vibe" data-slot="${slot}"><option value="">No vibe</option>${DEX.vibes.map(v => `<option value="${esc(v.name)}" ${v.name === m.vibe ? 'selected' : ''}>${esc(v.name)} (${v.up}+/${v.down}-)</option>`).join('')}</select>`;
+  return `<div class="tb-slot"><div class="tb-title tab-slot">SLOT ${slot} <small>${SLOT_NAME[slot]}</small></div>${head}
+    <div class="tb-spritesec">${sprite}<div class="tb-info">${monBox}${itemSel}${itemDesc}</div></div>
+    <div class="tb-box tb-moves"><div class="tb-title tab-moveset">MOVESET</div><div class="tb-grid">${moveBoxes}</div></div>
+    <div class="tb-box tb-passes"><div class="tb-title tab-passives">PASSIVES</div><div class="tb-grid">${passBoxes}</div></div>
+    ${houses}
+    <div class="tb-box tb-stats"><div class="tb-title tab-stats">STATS</div>
+      <div class="tb-gp">Growth Points: <b>${total}</b>/${statRows}</div>${stats}
+      <div class="tb-vibe"><b>VIBE:</b> ${vibe}</div></div></div>`;
+}
+
+function houseMult(atk, defs) {
+  let x = 1;
+  for (const d of defs || []) {
+    let b = (DEX.chart[atk] && DEX.chart[atk][d] != null) ? DEX.chart[atk][d] : 1;
+    if (b === 2 && defs.includes(atk)) b = 1;
+    x *= b;
+  }
+  return x;
+}
+function tbMatchups() {
+  const cell = (v, good) => `<td style="${v > 1 ? `background:${good ? '#A2BA9C' : '#d15c62'}` : v < 1 ? `background:${good ? '#d15c62' : '#A2BA9C'}` : ''}">${v}</td>`;
+  let off = '<table class="tb-mx"><thead><tr><th rowspan="2">TYPE</th>' + [1, 2, 3, 4].map(n => `<th colspan="4">Slot ${n}</th>`).join('') + '<th rowspan="2">NET</th></tr><tr>'
+    + [1, 2, 3, 4].map(() => [1, 2, 3, 4].map(k => `<th>Move ${k}</th>`).join('')).join('') + '</tr></thead><tbody>';
+  for (const t of HOUSES) {
+    let net = 1, row = '';
+    for (const n of [1, 2, 3, 4]) {
+      const m = modelAt(n), mv = m ? ensureMoves(m) : ['', '', '', ''];
+      for (const x of mv) {
+        const d = x && DEX.moves[x];
+        const v = d && d.type === 'Damage' ? houseMult(d.house || 'Normal', [t]) : 1;
+        net *= v; row += cell(v, true);
+      }
+    }
+    off += `<tr><td class="rh">${t}</td>${row}${cell(net, true)}</tr>`;
+  }
+  off += '</tbody></table>';
+  let def = '<table class="tb-mx"><thead><tr><th>TYPE</th>' + [1, 2, 3, 4].map(n => `<th>Slot ${n}</th>`).join('') + '<th>NET</th></tr></thead><tbody>';
+  for (const t of HOUSES) {
+    let net = 1, row = '';
+    for (const n of [1, 2, 3, 4]) {
+      const m = modelAt(n), e = m && entryByKey(m.key);
+      const v = e ? houseMult(t, e.houses) : 1;
+      net *= v; row += cell(v, false);
+    }
+    def += `<tr><td class="rh">${t}</td>${row}${cell(net, false)}</tr>`;
+  }
+  def += '</tbody></table>';
+  return `<div class="tb-side"><h3>OFFENSIVE MATCHUPS</h3>${off}</div><div class="tb-side"><h3>DEFENSIVE MATCHUPS</h3>${def}</div>`;
+}
+
+function bProblems() {
+  const out = [];
+  if (!bModels.some(m => m.key)) out.push('Add at least one MoN.');
+  bModels.forEach(m => { if (!m.key) out.push(`${m.raw || 'A MoN'} isn't in the battle data (only fully evolved MoNs).`); else if (!m.moves.some(Boolean)) out.push(`${m.key} needs at least one move.`); });
+  return out;
 }
 function renderBuilder() {
   const box = $('builder');
   if (!box || !DEX) return;
-  const probs = bProblems();
-  $('bCheck').textContent = probs.join(' ');
-  const cards = bModels.map((m, i) => {
-    if (!m.key) return `<div class="bcard"><b>${esc(m.raw)}</b> isn't in the battle data. <button class="btn danger" data-act="del" data-i="${i}">REMOVE</button></div>`;
-    const e = entryByKey(m.key), so = startOptions(e, m.slot), st = statsOf(e, m), g = growthOf(e, m), learned = learnedMoves(e, m);
-    const rows = e.growth.rows.map(r => {
-      const opts = r.kind === 'stat' ? r.options : rowOpts(r);
-      const tip = x => r.kind === 'move' ? moveInfo(x) : r.kind === 'passive' ? passiveInfo(x) : x;
-      return `<div class="brow"><span class="lv">Lv ${r.level}</span>${opts.map(x => `<label class="opt ${m.picks[r.level] === x ? 'on' : ''} ${x === r.secret ? 'secret' : ''}" data-tip="${esc(tip(x))}">
-        <input type="radio" name="r${i}_${r.level}" data-act="pick" data-i="${i}" data-lv="${r.level}" value="${esc(x)}" ${m.picks[r.level] === x ? 'checked' : ''}>${esc(x)}</label>`).join('')}</div>`;
-    }).join('');
-    return `<div class="bcard">
-      <div class="bhead"><img src="${e.sprite}" alt=""><div>
-        <select data-act="mon" data-i="${i}">${DEX.entries.map(x => `<option value="${esc(x.key)}" ${x.key === m.key ? 'selected' : ''}>${esc(x.key)}</option>`).join('')}</select>
-        <span class="houses">${houseIcons(e.houses)}</span>
-        <div class="row">Position <select data-act="slot" data-i="${i}">${[1, 2, 3, 4].map(x => `<option value="${x}" ${m.slot === x ? 'selected' : ''}>${SLOT_NAME[x]}</option>`).join('')}</select>
-          <button class="btn danger small" data-act="del" data-i="${i}">REMOVE</button></div>
-      </div></div>
-      <div class="bgrid">
-        <label>Item <select data-act="item" data-i="${i}">${optList(combatItems(), m.item, 'none')}</select></label>
-        <label>Vibe <select data-act="vibe" data-i="${i}"><option value="">none</option>${DEX.vibes.map(v => `<option value="${esc(v.name)}" ${v.name === m.vibe ? 'selected' : ''}>${esc(v.name)} (${v.up}+/${v.down}-)</option>`).join('')}</select></label>
-        <label>Starting passive <select data-act="start" data-i="${i}"><optgroup label="Its own">${optList(so.own, m.start)}</optgroup><optgroup label="Bred from another MoN">${optList(so.bred, m.start)}</optgroup></select></label>
-      </div>
-      <div class="stats">${STATS.map(s => `<div><b>${s}</b> ${st[s]}${g[s] ? ` <small>+${g[s]}</small>` : ''}<select data-act="grade" data-i="${i}" data-st="${s}">${Object.keys(GRADES).map(k => `<option ${m.grades[s] === k ? 'selected' : ''}>${k}</option>`).join('')}</select></div>`).join('')}</div>
-      <div class="brows">${rows}</div>
-      <div class="bmoves"><b>Moves (pick 4):</b> ${learned.map(x => `<label class="opt ${m.moves.includes(x) ? 'on' : ''}" data-tip="${esc(moveInfo(x))}"><input type="checkbox" data-act="move" data-i="${i}" value="${esc(x)}" ${m.moves.includes(x) ? 'checked' : ''}>${esc(x)}</label>`).join('')}</div>
-    </div>`;
-  });
-  if (bModels.length < 4) cards.push(`<div class="bcard add"><select data-act="add"><option value="">+ Add a MoN…</option>${DEX.entries.map(x => `<option value="${esc(x.key)}">${esc(x.key)}</option>`).join('')}</select></div>`);
-  box.innerHTML = cards.join('');
+  $('bCheck').textContent = bProblems().join(' ');
+  const keep = box.scrollTop;
+  box.innerHTML = `<div class="tb-grid2">${[1, 2, 3, 4].map(tbSlot).join('')}</div><div class="tb-mz">MATCHUP ZONE</div>${tbMatchups()}`;
+  box.scrollTop = keep;
 }
+function tbChanged() { bSave(); renderBuilder(); }
 
-function bFreeSlot(skip) {
-  const used = bModels.filter((_, k) => k !== skip).map(m => m.slot);
-  return DEFAULT_SLOTS.find(x => !used.includes(x)) || 1;
-}
-document.addEventListener('change', ev => {
-  const el = ev.target, act = el.dataset && el.dataset.act;
-  if (!act || !el.closest('#builder')) return;
-  const i = +el.dataset.i, m = bModels[i];
-  if (act === 'add') { const e = entryByKey(el.value); if (e) bModels.push(newModel(e, bFreeSlot())); }
-  else if (act === 'mon') { const e = entryByKey(el.value); if (e) bModels[i] = newModel(e, m.slot); }
-  else if (act === 'slot') {
-    const x = +el.value, other = bModels.findIndex((o, k) => k !== i && o.slot === x);
-    if (other >= 0) bModels[other].slot = m.slot;
-    m.slot = x;
-    const e = entryByKey(m.key), so = startOptions(e, m.slot);
-    if (![...so.own, ...so.bred].includes(m.start)) m.start = e.growth.startPassives[0];
-  }
-  else if (act === 'item') m.item = el.value;
-  else if (act === 'vibe') m.vibe = el.value;
-  else if (act === 'start') m.start = el.value;
-  else if (act === 'grade') m.grades[el.dataset.st] = el.value;
-  else if (act === 'pick') {
-    const e = entryByKey(m.key), old = m.picks[el.dataset.lv];
-    m.picks[el.dataset.lv] = el.value;
-    // a move row change swaps that move in the equipped list
-    const learned = learnedMoves(e, m);
-    m.moves = m.moves.map(x => x === old && !learned.includes(x) ? el.value : x).filter(x => learned.includes(x));
-    m.moves = [...new Set(m.moves)];
-  }
-  else if (act === 'move') {
-    if (el.checked && m.moves.length >= 4) { el.checked = false; $('bCheck').textContent = 'Only 4 moves: untick one first.'; return; }
-    m.moves = el.checked ? [...m.moves, el.value] : m.moves.filter(x => x !== el.value);
-  }
-  bSave();
-  renderBuilder();
-});
 document.addEventListener('click', ev => {
-  const el = ev.target.closest('[data-act="del"]');
-  if (!el || !el.closest('#builder')) return;
-  bModels.splice(+el.dataset.i, 1);
-  bSave();
-  renderBuilder();
+  const builder = $('builder');
+  if (!builder || !builder.contains(ev.target)) { if (tbOpen) { tbOpen = null; renderBuilder(); } return; }
+  const el = ev.target.closest('[data-tb]');
+  if (!el) { if (tbOpen && !ev.target.closest('.tb-list')) { tbOpen = null; renderBuilder(); } return; }
+  const act = el.dataset.tb, slot = +el.dataset.slot;
+  if (act === 'search' || el.classList.contains('off')) return;
+  if (act === 'toggle') {
+    tbOpen = tbOpen === el.dataset.id ? null : el.dataset.id;
+    renderBuilder();
+    const s = tbOpen && document.querySelector(`#${tbOpen} input[data-tb="search"]`);
+    if (s) s.focus();
+    return;
+  }
+  tbOpen = null;
+  let m = modelAt(slot);
+  const v = el.dataset.v;
+  if (act === 'mon') {
+    bModels = bModels.filter(x => x.slot !== slot);
+    const e = v && entryByKey(v);
+    if (e) { const n = newModel(e, slot); n.moves = [...n.moves]; bModels.push(n); }
+    return tbChanged();
+  }
+  if (!m) return renderBuilder();
+  const e = entryByKey(m.key);
+  if (act === 'move') {
+    const list = ensureMoves(m).slice();
+    list[+el.dataset.k] = v;
+    setMoves(e, m, list);
+  } else if (act === 'start') m.start = v;
+  else if (act === 'pass') m.picks[el.dataset.lv] = v;
+  tbChanged();
+});
+document.addEventListener('input', ev => {
+  const el = ev.target;
+  if (!el.closest || !el.closest('#builder')) return;
+  if (el.dataset.tb === 'search') {
+    const q = el.value.trim().toLowerCase();
+    el.closest('.tb-list').querySelectorAll('[data-name]').forEach(o => { o.style.display = !q || o.dataset.name.includes(q) ? '' : 'none'; });
+  } else if (el.dataset.tb === 'nick') {
+    const m = modelAt(+el.dataset.slot);
+    if (m) { m.nick = el.value.slice(0, 20); bSave(); }
+  }
+});
+document.addEventListener('change', ev => {
+  const el = ev.target, act = el.dataset && el.dataset.tb;
+  if (!act || !el.closest('#builder') || act === 'nick' || act === 'search') return;
+  const slot = +el.dataset.slot, m = modelAt(slot);
+  if (!m) return;
+  const e = entryByKey(m.key);
+  if (act === 'sparkle') {
+    const other = entryByKey(el.checked ? `${e.mon} (Sparkly)` : e.mon);
+    if (other) {
+      const n = newModel(other, slot);
+      Object.assign(n, { nick: m.nick, item: m.item, vibe: m.vibe, grades: m.grades });
+      bModels[bModels.indexOf(m)] = n;
+    }
+  } else if (act === 'item') m.item = el.value;
+  else if (act === 'vibe') m.vibe = el.value;
+  else if (act === 'grade') m.grades[el.dataset.st] = el.value;
+  else if (act === 'growth') setGrowth(e, m, el.dataset.st, +el.value);
+  tbChanged();
 });
