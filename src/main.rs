@@ -631,8 +631,11 @@ fn touch(room: &mut Room) {
     room.last = Instant::now();
 }
 
+/// admin = an account named in ADMIN_USERS that already existed when the server started.
+/// Locked to the account id, so nobody can become admin by grabbing that name later.
+static ADMINS: std::sync::OnceLock<std::collections::HashSet<i64>> = std::sync::OnceLock::new();
 fn is_admin(u: &User) -> bool {
-    std::env::var("ADMIN_USERS").unwrap_or_default().split(',').any(|n| !n.trim().is_empty() && n.trim().eq_ignore_ascii_case(&u.name))
+    ADMINS.get().is_some_and(|a| a.contains(&u.id))
 }
 
 fn me_json(u: &User) -> Value {
@@ -1442,11 +1445,14 @@ fn main() {
     let _ = accounts::dummy_hash();
     {
         let d = db();
+        let mut ids = std::collections::HashSet::new();
         for n in std::env::var("ADMIN_USERS").unwrap_or_default().split(',').map(|x| x.trim()).filter(|x| !x.is_empty()) {
-            if d.by_name(n).is_none() {
-                eprintln!("WARNING: admin name {n} has no account yet - sign it up now, before anyone else can");
+            match d.by_name(n) {
+                Some(u) => { ids.insert(u.id); eprintln!("admin: {} (account {})", u.name, u.id); }
+                None => eprintln!("WARNING: admin name {n} has no account - sign it up, then restart the server to make it admin"),
             }
         }
+        let _ = ADMINS.set(ids);
     }
     std::thread::spawn(ticker);
     let port = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
