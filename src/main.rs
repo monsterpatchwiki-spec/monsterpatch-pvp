@@ -798,6 +798,43 @@ fn api_password(req: &Req) -> Resp {
     Resp { code: 200, body: json!({"ok": true}), cookie: Some(session_cookie(req, &token, accounts::SESSION_DAYS * 86400)) }
 }
 
+// ------------------------------------------------------------------ saved teams (per account)
+fn api_teams_get(req: &Req) -> Resp {
+    let Some(u) = req.user() else { return fail(401, "log in first") };
+    let saved = db().teams.get(&u.id).cloned();
+    let v: Value = saved.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({"teams": [], "active": 0}));
+    ok(v)
+}
+
+/// the whole list at once (the page sends it after every change): at most 50 teams of up to 4 MoNs
+fn api_teams_put(req: &Req) -> Resp {
+    let Some(u) = req.user() else { return fail(401, "log in first") };
+    if accounts::limited(&format!("teams:{}", u.id), 120, 600) {
+        return fail(429, "saving too often, wait a moment");
+    }
+    let Some(list) = req.body["teams"].as_array() else { return err("teams must be a list") };
+    if list.len() > 50 {
+        return err("at most 50 saved teams");
+    }
+    let mut clean = Vec::new();
+    for t in list {
+        let name: String = t["name"].as_str().unwrap_or("Team").chars().filter(|c| !c.is_control()).take(30).collect();
+        let Some(squad) = t["squad"].as_array() else { return err("each team needs a squad list") };
+        if squad.len() > 4 || !squad.iter().all(|m| m.is_object()) {
+            return err("a team has at most 4 MoNs");
+        }
+        clean.push(json!({"name": name, "squad": squad}));
+    }
+    let active = req.body["active"].as_u64().unwrap_or(0).min(clean.len().saturating_sub(1) as u64);
+    let text = json!({"teams": clean, "active": active}).to_string();
+    if text.len() > 60_000 {
+        return err("those teams are too big to save");
+    }
+    db().teams.insert(u.id, text.clone());
+    accounts::send(Op::Teams(u.id, text));
+    ok(json!({"ok": true}))
+}
+
 // ------------------------------------------------------------------ ranked API
 fn api_queue_join(req: &Req) -> Resp {
     let Some(u) = req.user() else { return fail(401, "log in to play ranked") };
@@ -1307,6 +1344,8 @@ fn handle(mut s: TcpStream) {
         ("POST", "/api/forgot") => api_forgot(&req),
         ("POST", "/api/reset") => api_reset(&req),
         ("POST", "/api/password") => api_password(&req),
+        ("GET", "/api/teams") => api_teams_get(&req),
+        ("POST", "/api/teams") => api_teams_put(&req),
         ("POST", "/api/queue/join") => api_queue_join(&req),
         ("POST", "/api/queue/leave") => api_queue_leave(&req),
         ("GET", "/api/queue") => api_queue(&req),

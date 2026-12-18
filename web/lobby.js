@@ -27,6 +27,36 @@ function loadTeams() {
 function saveTeams() {
   localStorage.setItem('mppvp_teams', JSON.stringify(TEAMS));
   localStorage.setItem('mppvp_active', String(ACTIVE));
+  if (ME) pushTeams();
+}
+// logged in: the account keeps the teams (saved a moment after each change), this device keeps a copy
+let pushTimer = null;
+function syncNote(t) { const n = $('teamSync'); if (n) n.textContent = t; }
+function pushTeams() {
+  clearTimeout(pushTimer);
+  syncNote('Saving to your account…');
+  pushTimer = setTimeout(async () => {
+    try { await api('/api/teams', { teams: TEAMS, active: ACTIVE }); syncNote(`Saved to ${ME ? ME.name : 'your account'}.`); }
+    catch (e) { syncNote('Not saved to your account: ' + e.message); }
+  }, 700);
+}
+/// after logging in: load the account's teams, adding any teams from this device it doesn't have yet
+async function pullTeams() {
+  if (!ME) { syncNote('Log in to keep your teams on your account.'); return; }
+  let r;
+  try { r = await api('/api/teams'); } catch (e) { syncNote('Could not load your account teams: ' + e.message); return; }
+  const key = t => JSON.stringify(t.squad || []);
+  const server = Array.isArray(r.teams) ? r.teams : [];
+  const have = new Set(server.map(key));
+  const extra = TEAMS.filter(t => (t.squad || []).length && !have.has(key(t)));
+  const merged = [...server, ...extra].slice(0, 50);
+  TEAMS = merged.length ? merged : [{ name: 'Team 1', squad: [] }];
+  ACTIVE = Math.min(server.length ? (+r.active || 0) : 0, TEAMS.length - 1);
+  localStorage.setItem('mppvp_teams', JSON.stringify(TEAMS));
+  localStorage.setItem('mppvp_active', String(ACTIVE));
+  if (extra.length || !server.length) pushTeams(); else syncNote(`Saved to ${ME.name}.`);
+  renderTeams();
+  if (curTab === 'builder') { bLoad(); renderBuilder(); }
 }
 function activeTeam() { return TEAMS[ACTIVE] || null; }
 function teamOut() { return ((activeTeam() || {}).squad || []).filter(s => s && s.mon).map((s, i) => ({ ...s, slot: s.slot || DEFAULT_SLOTS[i] })); }
@@ -150,7 +180,7 @@ async function refreshMe() {
   try { const r = await api('/api/me'); ME = r.me; MAIL = r.mail; } catch { ME = null; }
   renderAccount();
 }
-function setMe(r) { ME = r.me; renderAccount(); }
+function setMe(r) { ME = r.me; renderAccount(); pullTeams(); }
 $('btnLogin').onclick = async () => {
   try { setMe(await api('/api/login', { name: $('liName').value.trim(), password: $('liPass').value })); $('liPass').value = ''; showTab('ranked'); lobbyMsg(`Logged in as ${ME.name}.`, true); }
   catch (e) { lobbyMsg(e.message); }
@@ -300,6 +330,7 @@ document.addEventListener('click', async ev => {
   loadTeams();
   renderTeams();
   await refreshMe();
+  pullTeams();
   boardLoop();
   const q = new URLSearchParams(location.search);
   const hash = location.hash.slice(1);

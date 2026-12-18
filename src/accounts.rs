@@ -54,6 +54,8 @@ pub struct Db {
     pub resets: HashMap<String, (i64, i64)>,
     pub matches: Vec<Match>,
     pub banned_ips: HashSet<String>,
+    /// each account's saved teams (the page's team list, as JSON text)
+    pub teams: HashMap<i64, String>,
     pub next_uid: i64,
     pub next_mid: i64,
     /// bumped whenever the leaderboard could have changed (long-poll)
@@ -88,6 +90,7 @@ pub enum Op {
     BanIp(String),
     UnbanIp(String),
     AdminLog(String, String, String),
+    Teams(i64, String),
 }
 
 pub struct Store {
@@ -347,6 +350,7 @@ const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS resets (hash TEXT PRIMARY KEY, uid BIGINT NOT NULL, expires BIGINT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS matches (id BIGINT PRIMARY KEY, p0 BIGINT NOT NULL, p1 BIGINT NOT NULL, winner INT NOT NULL, d0 DOUBLE PRECISION NOT NULL, d1 DOUBLE PRECISION NOT NULL, at BIGINT NOT NULL, voided BOOLEAN NOT NULL, how TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS banned_ips (ip TEXT PRIMARY KEY)",
+    "CREATE TABLE IF NOT EXISTS teams (uid BIGINT PRIMARY KEY, data TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS admin_log (at BIGINT NOT NULL, admin TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL)",
 ];
 
@@ -362,6 +366,7 @@ fn op_sql(op: &Op) -> (&'static str, Vec<Value>) {
                          vec![json!(m.id), json!(m.p[0]), json!(m.p[1]), json!(m.winner), json!(m.delta[0]), json!(m.delta[1]), json!(m.at), json!(m.voided), json!(m.how)]),
         Op::BanIp(ip) => ("INSERT INTO banned_ips (ip) VALUES ($1) ON CONFLICT DO NOTHING", vec![json!(ip)]),
         Op::UnbanIp(ip) => ("DELETE FROM banned_ips WHERE ip=$1", vec![json!(ip)]),
+        Op::Teams(u, t) => ("INSERT INTO teams (uid,data) VALUES ($1,$2) ON CONFLICT (uid) DO UPDATE SET data=$2", vec![json!(u), json!(t)]),
         Op::AdminLog(a, act, d) => ("INSERT INTO admin_log (at,admin,action,detail) VALUES ($1,$2,$3,$4)", vec![json!(now()), json!(a), json!(act), json!(d)]),
     }
 }
@@ -373,6 +378,7 @@ fn local_snapshot(db: &Db, log: &[Value]) -> Value {
         "resets": db.resets.iter().map(|(h, (u, e))| json!([h, u, e])).collect::<Vec<_>>(),
         "matches": db.matches.iter().map(match_json).collect::<Vec<_>>(),
         "banned_ips": db.banned_ips.iter().collect::<Vec<_>>(),
+        "teams": db.teams.iter().map(|(u, t)| json!([u, t])).collect::<Vec<_>>(),
         "admin_log": log,
     })
 }
@@ -411,6 +417,9 @@ pub fn init(data_dir: &std::path::Path) {
             for r in rows("SELECT * FROM matches ORDER BY id") {
                 db.matches.push(match_from(&r));
             }
+            for r in rows("SELECT * FROM teams") {
+                db.teams.insert(vi(&r["uid"]), vs(&r["data"]));
+            }
             for r in rows("SELECT * FROM banned_ips") {
                 db.banned_ips.insert(vs(&r["ip"]));
             }
@@ -432,6 +441,9 @@ pub fn init(data_dir: &std::path::Path) {
                     if vi(&s[2]) > now() { db.resets.insert(vs(&s[0]), (vi(&s[1]), vi(&s[2]))); }
                 }
                 db.matches = v["matches"].as_array().into_iter().flatten().map(match_from).collect();
+                for t in v["teams"].as_array().into_iter().flatten() {
+                    db.teams.insert(vi(&t[0]), vs(&t[1]));
+                }
                 db.banned_ips = v["banned_ips"].as_array().into_iter().flatten().map(vs).collect();
                 log = v["admin_log"].as_array().cloned().unwrap_or_default();
             }
