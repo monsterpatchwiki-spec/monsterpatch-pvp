@@ -336,7 +336,8 @@ document.addEventListener('click', ev => {
   const el = ev.target.closest('[data-tb]');
   if (!el) { if (tbOpen && !ev.target.closest('.tb-list')) { tbOpen = null; renderBuilder(); } return; }
   const act = el.dataset.tb, slot = +el.dataset.slot;
-  if (act === 'search' || el.classList.contains('off')) return;
+  // dropdowns, checkboxes and text boxes are handled by the change/input listeners; redrawing here would close them
+  if (act === 'search' || el.classList.contains('off') || /^(SELECT|INPUT|OPTION|TEXTAREA)$/.test(el.tagName)) return;
   if (act === 'toggle') {
     tbOpen = tbOpen === el.dataset.id ? null : el.dataset.id;
     renderBuilder();
