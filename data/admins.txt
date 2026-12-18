@@ -1,0 +1,2 @@
+# admin usernames, one per line (an account must exist when the server starts)
+Princess

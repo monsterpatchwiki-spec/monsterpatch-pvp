@@ -629,7 +629,7 @@ fn touch(room: &mut Room) {
     room.last = Instant::now();
 }
 
-/// admin = an account named in ADMIN_USERS that already existed when the server started.
+/// admin = an account named in data/admins.txt or ADMIN_USERS that already existed when the server started.
 /// Locked to the account id, so nobody can become admin by grabbing that name later.
 static ADMINS: std::sync::OnceLock<std::collections::HashSet<i64>> = std::sync::OnceLock::new();
 fn is_admin(u: &User) -> bool {
@@ -1445,7 +1445,11 @@ fn main() {
     {
         let d = db();
         let mut ids = std::collections::HashSet::new();
-        for n in std::env::var("ADMIN_USERS").unwrap_or_default().split(',').map(|x| x.trim()).filter(|x| !x.is_empty()) {
+        // admin names: data/admins.txt (one per line, or comma separated) plus the ADMIN_USERS setting
+        let names = format!("{},{}", std::fs::read_to_string("data/admins.txt").unwrap_or_default().lines()
+                                .filter(|l| !l.trim_start().starts_with('#')).collect::<Vec<_>>().join(","),
+                            std::env::var("ADMIN_USERS").unwrap_or_default());
+        for n in names.split(',').map(|x| x.trim()).filter(|x| !x.is_empty() && !x.starts_with('#')) {
             match d.by_name(n) {
                 Some(u) => { ids.insert(u.id); eprintln!("admin: {} (account {})", u.name, u.id); }
                 None => eprintln!("WARNING: admin name {n} has no account - sign it up, then restart the server to make it admin"),

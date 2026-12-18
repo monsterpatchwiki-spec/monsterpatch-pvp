@@ -29,9 +29,9 @@ A random check of 300 battles gave identical results to the sim.
 - Stat growth has to fit the stat rows. The server checks every team when you play.
 
 ## Admin
-Set `ADMIN_USERS` to your username. Only an account that already exists when the server starts becomes
-admin (locked to the account, so nobody can take the name later): sign up first, then set the variable
-(saving it restarts the server). Admin tools: search players, see their matches, ban/unban (with reason,
+List admin usernames in `data/admins.txt` (one per line; `ADMIN_USERS` also works). Only an account that already exists when the server starts becomes
+admin (locked to the account, so nobody can take the name later): sign up first, then add the name and redeploy
+(then redeploy). Admin tools: search players, see their matches, ban/unban (with reason,
 optional IP ban; bans end their sessions), reset or set rating, void one match or all of a player's
 matches. Every admin action is logged.
 
@@ -45,7 +45,7 @@ non-root user.
 | Variable | What it does |
 |---|---|
 | `DATABASE_URL` | Neon Postgres connection string. Without it, accounts are kept in `data/local_db.json`, which Render wipes on every restart. |
-| `ADMIN_USERS` | Admin username(s), comma separated. |
+| `ADMIN_USERS` | Optional extra admin username(s), comma separated (main list: `data/admins.txt`). |
 | `BREVO_API_KEY`, `MAIL_FROM` | Optional: send password-reset emails through Brevo. |
 | `PORT` | Port (Render sets it). |
 | `MPPVP_DATA` | Game data file (default `data/game_data.json`). |
