@@ -117,7 +117,7 @@ main#battle { padding: 8px 16px; max-width: 1500px; margin: 0 auto; }
   background: url(ui/moveButton.png) 0 0 / 100% 100% no-repeat; image-rendering: pixelated; display: flex; align-items: center; gap: 6px; container-type: inline-size; transition: translate .08s; }
 .mv .shade { position: absolute; inset: 0; background: url(ui/moveShade.png) no-repeat; background-size: 300% 400%; image-rendering: pixelated; pointer-events: none; }
 .mv .nm { position: relative; font-weight: bold; font-size: clamp(10px, 7.2cqw, 16px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: .5px; }
-.mv .hi { position: absolute; right: 7.5%; top: 50%; height: 52%; translate: 0 -50%; image-rendering: pixelated; pointer-events: none; }
+.mv .hi { position: absolute; left: 90.4%; top: 50%; height: 62%; translate: -50% -50%; image-rendering: pixelated; pointer-events: none; }
 .mv .cdn { position: relative; margin-left: auto; display: inline-flex; align-items: center; gap: 2px; font-weight: bold; font-size: clamp(10px, 6cqw, 14px); }
 .mv .cdn i { display: block; width: 1.1em; height: 1.1em; background: url(ui/coolDown.png) 0 0 / 100% 100% no-repeat; image-rendering: pixelated; }
 .mv:hover:not(:disabled), .mv.sel { background-image: url(ui/moveButtonSel.png); translate: 0 -2px; }
