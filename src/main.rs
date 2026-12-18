@@ -377,8 +377,20 @@ fn state_view(b: &B, viewer: usize) -> Value {
     })
 }
 
-fn push_event(events: &mut Vec<[Value; 2]>, b: &B, info: Value) {
-    let mk = |v: usize| json!({"info": info, "state": state_view(b, v)});
+fn push_event(events: &mut Vec<[Value; 2]>, b: &mut B, info: Value) {
+    // a multi-hit move: [hp, shield] of every mon after each hit (the foe's as % of max HP, like the state)
+    let hits = b.hit_log.take();
+    let mk = |v: usize| {
+        let mut e = json!({"info": info, "state": state_view(b, v)});
+        if let Some(h) = &hits {
+            let pct = |x: i64, mx: i64| (x as f64 * 1000.0 / mx as f64).round() / 10.0;
+            e["hits"] = json!(h.iter().map(|snap| snap.iter().enumerate().map(|(i, &(hp, sh))| {
+                let m = &b.mons[i];
+                if m.side == v { json!([hp, sh]) } else { json!([pct(hp, m.maxhp), pct(sh, m.maxhp)]) }
+            }).collect::<Vec<_>>()).collect::<Vec<_>>());
+        }
+        e
+    };
     events.push([mk(0), mk(1)]);
 }
 
@@ -416,7 +428,7 @@ fn start_battle(room: &mut Room) {
     let mut b: B = Battle::new(g(), &a, &c, PyRandom::new(rand_u64() % 1_000_000_007));
     b.pvp_start();
     room.battle = Some(b);
-    let b = room.battle.as_ref().unwrap();
+    let b = room.battle.as_mut().unwrap();
     push_event(&mut room.events, b, json!({"t": "start"}));
     advance(room);
 }
@@ -454,7 +466,7 @@ fn end_by(room: &mut Room, loser: usize, how: &str) {
     room.how = how.to_string();
     room.waiting = None;
     room.deadline = None;
-    if let Some(b) = room.battle.as_ref() {
+    if let Some(b) = room.battle.as_mut() {
         push_event(&mut room.events, b, json!({"t": "end", "winner": w, "forfeit": loser, "how": how}));
     }
     touch(room);
@@ -1129,7 +1141,7 @@ fn api_act(req: &Req) -> Resp {
     };
     let name = b.mons[m].spec.moves[idx].name.clone();
     b.pvp_act(m, idx, tgt);
-    push_event(&mut room.events, room.battle.as_ref().unwrap(), json!({"t": "move", "actor": m, "move": name, "target": tgt}));
+    push_event(&mut room.events, room.battle.as_mut().unwrap(), json!({"t": "move", "actor": m, "move": name, "target": tgt}));
     room.waiting = None;
     advance(room);
     arm_timer(room);

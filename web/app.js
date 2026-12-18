@@ -204,7 +204,7 @@ function renderMon(m) {
   hud.dataset.tip = el.dataset.tip = tip.join('<br>');
 }
 /// play a move's battle effect (the game's own frames, fx/<MOVE>.png) over mon i
-const FX_MS = 55;
+const FX_MS = 70;
 function playFx(move, i, delay = 0) {
   const f = FX[move], el = monEl(i);
   if (!f || !f.frames || !el) return;
@@ -249,7 +249,7 @@ function logLine(html, cls = '') { const l = $('log'); const d = document.create
 const owner = m => m.side === me() ? 'Your' : "Foe's";
 
 /// animate the differences between two states; returns true if anything changed
-function showDiffs(prev, next) {
+function showDiffs(prev, next, noHit = -1) {
   let any = false;
   next.mons.forEach((m, i) => {
     const o = prev && prev.mons[i]; if (!o) return;
@@ -259,7 +259,8 @@ function showDiffs(prev, next) {
     const dv = r1(m.hp - o.hp), ds = r1(m.shield - o.shield);
     const u = mine ? '' : '%';
     let k = 0;
-    if (dv < 0 || (ds < 0 && dv === 0)) { anim(i, 'hit'); pose(i, [4, 5], 300); }
+    // the attacker never plays the hurt animation on its own move (HP costs / recoil still show as numbers)
+    if ((dv < 0 || (ds < 0 && dv === 0)) && i !== noHit) { anim(i, 'hit'); pose(i, [4, 5], 400); }
     if (ds < 0) { floatText(i, `${ds}${u}`, 'shield', 0); logLine(`${owner(m)} ${esc(m.name)}'s shield took <b>${r1(-ds)}${u}</b> damage.`); any = true; k++; }
     if (dv < 0) { floatText(i, `${dv}${u}`, 'dmg', 220 * k++); logLine(`${owner(m)} ${esc(m.name)} took <b>${r1(-dv)}${u}</b> damage.`); any = true; }
     if (dv > 0) { floatText(i, `+${dv}${u}`, 'heal', 220 * k++); logLine(`${owner(m)} ${esc(m.name)} healed <b>${dv}${u}</b> HP.`); any = true; }
@@ -289,7 +290,7 @@ async function runQueue() {
       renderState(next);
       logLine('Battle start!', 't');
       if (prev) showDiffs(prev, next);
-      await banner('BATTLE START!', 650);
+      await banner('BATTLE START!', 900);
       continue;
     }
     const actor = next.mons[info.actor];
@@ -298,37 +299,60 @@ async function runQueue() {
       logLine(`Turn ${next.turn}: ${owner(actor)} ${esc(actor.name)}`, 't');
       const ch = showDiffs(prev, next);
       renderState(next);
-      await wait(ch ? 380 : 60);
+      await wait(ch ? 550 : 150);
     } else if (info.t === 'skip') {
       setActive(info.actor);
       const why = { stunned: 'is stunned!', 'no move': 'has no move ready.', fainted: 'fainted!' }[info.why] || info.why;
       logLine(`Turn ${next.turn}: ${owner(actor)} ${esc(actor.name)} ${why}`, 't');
       showDiffs(prev, next);
       renderState(next);
-      await banner(`${actor.name} ${why}`, 500);
+      await banner(`${actor.name} ${why}`, 750);
     } else if (info.t === 'move') {
       setActive(info.actor);
       const tg = info.target != null ? next.mons[info.target] : null;
       logLine(`${owner(actor)} ${esc(actor.name)} used <b data-tip="${esc(moveInfo(info.move))}">${esc(info.move)}</b>${tg ? ` on ${tg.side === actor.side ? (tg.i === actor.i ? 'itself' : esc(tg.name)) : esc(tg.name)}` : ''}.`);
-      banner(`${actor.name} used ${info.move}!`, 650);
+      banner(`${actor.name} used ${info.move}!`, 900);
       const mv = DEX.moves[info.move];
-      anim(info.actor, mv && mv.type === 'Damage' && mv.pm === 'P' ? (actor.side === me() ? 'lunge-right' : 'lunge-left') : 'cast');
-      pose(info.actor, [6, 7], 420);
-      await wait(200);
-      // the game's effect frames over each mon the move touched (the picked target if nothing changed)
-      const touched = next.mons.filter((m, k) => { const o = prev && prev.mons[k]; return o && (o.pct !== m.pct || o.shieldPct !== m.shieldPct || o.slot !== m.slot
-        || m.buffs.some(b => !o.buffs.some(x => x[0] === b[0])) || m.debuffs.some(b => !o.debuffs.some(x => x[0] === b[0]))); }).map(m => m.i);
-      const fxOn = touched.length ? touched : (tg ? [tg.i] : (mv && mv.target === 'Self' ? [info.actor] : []));
-      fxOn.forEach((i, k) => playFx(info.move, i, k * 60));
-      if (fxOn.length && queue.length <= 6) await wait(FX_MS * 3);
-      showDiffs(prev, next);
+      const dmgMove = mv && mv.type === 'Damage';
+      anim(info.actor, dmgMove && mv.pm === 'P' ? (actor.side === me() ? 'lunge-right' : 'lunge-left') : 'cast');
+      await wait(320);
+      // which mons a step changed (HP, shield, slot or a new status)
+      const changed = (a, b) => b.mons.filter((m, k) => { const o = a && a.mons[k]; return o && (o.pct !== m.pct || o.shieldPct !== m.shieldPct || o.slot !== m.slot
+        || m.buffs.some(x => !o.buffs.some(y => y[0] === x[0])) || m.debuffs.some(x => !o.debuffs.some(y => y[0] === x[0]))); }).map(m => m.i);
+      // a damage move's effect plays on what it hit, never on the attacker itself
+      const fxTargets = list => { const l = dmgMove ? list.filter(i => i !== info.actor) : list;
+        return l.length ? l : (tg && tg.i !== info.actor ? [tg.i] : (mv && mv.target === 'Self' ? [info.actor] : [])); };
+      let from = prev;
+      if (ev.hits && prev && queue.length <= 6) {
+        // multi-hit move: play each hit on its own (state after each hit; statuses and the rest come with the final state)
+        for (const snap of ev.hits) {
+          const mid = { ...prev, mons: prev.mons.map((m, k) => {
+            const [hp, sh] = snap[k], mx = m.maxhp || 100;
+            return { ...m, hp, shield: sh, pct: Math.round(hp * 1000 / mx) / 10, shieldPct: Math.round(sh * 1000 / mx) / 10 };
+          }) };
+          const hitNow = changed(from, mid).filter(i => !dmgMove || i !== info.actor);
+          if (hitNow.length) {
+            hitNow.forEach((i, k) => playFx(info.move, i, k * 60));
+            await wait(FX_MS * 3);
+            showDiffs(from, mid, info.actor);
+            renderState(mid);
+            from = mid;
+            await wait(520);
+          }
+        }
+      } else {
+        const fxOn = fxTargets(changed(prev, next));
+        fxOn.forEach((i, k) => playFx(info.move, i, k * 60));
+        if (fxOn.length && queue.length <= 6) await wait(FX_MS * 3);
+      }
+      showDiffs(from, next, info.actor);
       // a damage move that changed nothing on its picked target: it missed or was blocked (EVADE, INVINCIBLE, ...)
-      if (tg && mv && mv.type === 'Damage' && prev) {
+      if (tg && dmgMove && prev) {
         const o = prev.mons[info.target];
         if (o.alive && o.pct === tg.pct && o.shieldPct === tg.shieldPct) { floatText(info.target, 'MISS', 'st'); logLine(`${owner(tg)} ${esc(tg.name)} avoided the attack!`); }
       }
       renderState(next);
-      await wait(queue.length > 6 ? 120 : 480);
+      await wait(queue.length > 6 ? 120 : 750);
     } else if (info.t === 'end') {
       showDiffs(prev, next);
       renderState(next);

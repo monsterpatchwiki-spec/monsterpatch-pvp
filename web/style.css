@@ -65,14 +65,14 @@ main#battle { padding: 8px 16px; max-width: 1500px; margin: 0 auto; }
 .mon.targetable::before { content: ''; position: absolute; left: 50%; bottom: -6%; width: 120%; height: 34%; translate: -50% 0; border-radius: 50%; background: radial-gradient(closest-side, rgba(209, 92, 98, .85), rgba(209, 92, 98, 0)); animation: ringPulse .9s ease-in-out infinite; pointer-events: none; z-index: -1; will-change: opacity, transform; }
 @keyframes ringPulse { 0%, 100% { opacity: .35; transform: scale(.9) } 50% { opacity: 1; transform: scale(1.05) } }
 @keyframes pulseSprite { 0%, 100% { filter: drop-shadow(0 0 0 var(--red)) } 50% { filter: drop-shadow(0 0 6px var(--red)) drop-shadow(0 0 2px var(--red)) } }
-.mon.lunge-right .sprite { animation: lungeR .32s cubic-bezier(.3,.7,.4,1); }
-.mon.lunge-left .sprite { animation: lungeL .32s cubic-bezier(.3,.7,.4,1); }
+.mon.lunge-right .sprite { animation: lungeR .45s cubic-bezier(.3,.7,.4,1); }
+.mon.lunge-left .sprite { animation: lungeL .45s cubic-bezier(.3,.7,.4,1); }
 @keyframes lungeR { 0%, 100% { translate: 0 } 40% { translate: 36px } }
 @keyframes lungeL { 0%, 100% { translate: 0 } 40% { translate: -36px } }
 .mon .sprite { will-change: translate, background-position; }
-.mon.cast .sprite { animation: cast .35s ease; }
+.mon.cast .sprite { animation: cast .5s ease; }
 @keyframes cast { 0%,100% { filter: none } 50% { filter: drop-shadow(0 0 10px #fff6b0) brightness(1.4) } }
-.sprite.hit { animation: flash .28s, shake .28s; }
+.sprite.hit { animation: flash .4s, shake .4s; }
 @keyframes shake { 0%,100% { translate: 0 } 20% { translate: -6px } 40% { translate: 6px } 60% { translate: -4px } 80% { translate: 3px } }
 @keyframes flash { 0%,100% { opacity: 1 } 25%, 75% { opacity: .25 } }
 .fx { position: absolute; transform: translate(-50%, -50%); background-repeat: no-repeat; image-rendering: pixelated; pointer-events: none; z-index: 2000; }

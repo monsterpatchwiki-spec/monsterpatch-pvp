@@ -205,6 +205,8 @@ pub struct Battle<'a, 'g, R: Rng> {
     now_kill: Option<(f64, f64)>,
     /// look-ahead: value of swapping each teammate out of danger this turn (filled in choose)
     swap_bonus: Vec<f64>,
+    /// PvP only: (hp, shield) of every mon after each hit of a multi-hit damage move (for the client's hit-by-hit animation)
+    pub hit_log: Option<Vec<Vec<(i64, i64)>>>,
 }
 
 impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
@@ -226,7 +228,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         let n = mons.len();
         Battle { g, rng, mons, sides, tokens: [[0; 4]; 2], guard: [0; 2], turn_count: 0, winner: -2, order: Vec::new(), log: None,
                  dang: vec![f64::NAN; n], hard: vec![0.0; n], dang_on: false, look_used: 0, kill_seen: std::cell::Cell::new(false),
-                 kill_pri: std::cell::Cell::new((-1.0, -1.0)), now_kill: None, swap_bonus: vec![0.0; n] }
+                 kill_pri: std::cell::Cell::new((-1.0, -1.0)), now_kill: None, swap_bonus: vec![0.0; n], hit_log: None }
     }
 
     // ------------------------------------------------------------- helpers
@@ -3056,6 +3058,11 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                         }
                     }
                 }
+                if trig >= 2 {
+                    if let Some(log) = self.hit_log.as_mut() {
+                        log.push(self.mons.iter().map(|m| (m.hp, m.shield)).collect());
+                    }
+                }
                 if !self.any_living(1 - aside) {
                     break;
                 }
@@ -3342,7 +3349,11 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
     /// play the chosen move for the mon whose turn it is (the rest of take_turn)
     pub fn pvp_act(&mut self, m: usize, idx: usize, tgt: Option<usize>) {
         let ms = self.mons[m].side;
+        self.hit_log = Some(Vec::new());
         self.resolve(m, idx, tgt);
+        if self.hit_log.as_ref().is_some_and(|l| l.len() < 2) {
+            self.hit_log = None;
+        }
         self.mons[m].meter = (0.0f64).max(self.mons[m].meter - 100.0);
         if self.mons[m].alive {
             self.end_of_turn_ticks(m);
