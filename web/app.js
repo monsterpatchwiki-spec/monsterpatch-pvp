@@ -41,6 +41,53 @@ async function api(path, body, roomToken) {
   if (j.error) throw new Error(j.error);
   return j;
 }
+// ------------------------------------------------------------------ WebSocket push
+// One socket per page: the server pushes the battle room, ranked queue and leaderboard as they change.
+// WS.next(kind, sub) gives the next update of that kind (the same JSON as the matching HTTP endpoint), or null
+// when the socket isn't open, and the caller then uses its HTTP long poll for that round.
+const WS = {
+  sock: null, open: false, tries: 0, subs: {}, pending: { state: [], queue: [], board: [] }, waiters: { state: [], queue: [], board: [] },
+  connect() {
+    if (this.sock) return;
+    let s;
+    try { s = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'); } catch { return; }
+    this.sock = s;
+    s.onopen = () => { this.open = true; this.tries = 0; };
+    s.onmessage = e => {
+      let m; try { m = JSON.parse(e.data); } catch { return; }
+      const w = this.waiters[m.t]; if (!w) return;
+      if (w.length) w.shift()(m); else this.pending[m.t].push(m);
+    };
+    s.onclose = () => {
+      const was = this.open;
+      this.sock = null; this.open = false; this.subs = {};
+      for (const k in this.pending) this.pending[k] = [];   // anything not handled yet is asked for again
+      for (const k in this.waiters) { this.waiters[k].forEach(f => f(null)); this.waiters[k] = []; }
+      // reconnect: soon after a drop, slower while the server can't be reached
+      const wait = was ? 1000 : Math.min(30000, 2000 * 2 ** this.tries++);
+      setTimeout(() => this.connect(), wait);
+    };
+  },
+  /// reconnect (after logging in or out: the socket knows who you are from when it opened)
+  reset() { if (this.sock) this.sock.close(); else this.connect(); },
+  send(kind, sub) {
+    const key = JSON.stringify(kind === 'state' ? { room: sub.room, token: sub.token } : sub);
+    if (this.subs[kind] === key) return;
+    this.subs[kind] = key;
+    this.sock.send(JSON.stringify(sub));
+  },
+  async next(kind, sub) {
+    if (!this.open) return null;
+    this.send(kind, sub);
+    const m = this.pending[kind].length ? this.pending[kind].shift() : await new Promise(f => this.waiters[kind].push(f));
+    if (m && m.error) throw new Error(m.error);
+    return m;
+  },
+  /// stop listening to one kind (left the battle, left the queue)
+  stop(kind, sub) { delete this.subs[kind]; this.pending[kind] = []; if (this.open) this.sock.send(JSON.stringify(sub)); },
+};
+WS.connect();
+
 function houseIcons(hs) { return (hs || []).map(h => HOUSE_ICON[h] ? `<img src="assets/House_${HOUSE_ICON[h]}.png" title="${h}">` : '').join(''); }
 function moveInfo(name) {
   const m = DEX && DEX.moves[name];
@@ -57,6 +104,7 @@ document.addEventListener('mousemove', e => { const el = e.target.closest('[data
 function enterRoom(r) {
   sess = { room: r.room, token: r.token, side: r.side };
   sessionStorage.setItem('mppvp_sess', JSON.stringify(sess));
+  firstPoll = false;   // a new battle: play everything, even the AI's opening turns (only a page reload catches up)
   $('roomTag').textContent = `ROOM ${r.room}`; $('roomTag').classList.remove('hidden');
   lobbyMsg('');
   poll();
@@ -66,7 +114,7 @@ function enterRoom(r) {
 async function poll() {
   while (sess) {
     let r;
-    try { r = await api(`/api/state?room=${encodeURIComponent(sess.room)}&v=${ver}&since=${seen}`, null, sess.token); }
+    try { r = (await WS.next('state', { room: sess.room, token: sess.token, since: seen })) || await api(`/api/state?room=${encodeURIComponent(sess.room)}&v=${ver}&since=${seen}`, null, sess.token); }
     catch (e) { if (/no such room|not a player/.test(e.message)) { sessionStorage.removeItem('mppvp_sess'); $('roomTag').classList.add('hidden'); lobbyMsg('That battle has ended or the server restarted.'); sess = null; return; } await sleep(1500); continue; }
     ver = r.v; players = r.players; over = r.over; ranked = r.ranked; clock = r.clock ? { side: r.clock.side, until: Date.now() + r.clock.ms } : null; result = r.result; endHow = r.how;
     if (r.started && $('battle').classList.contains('hidden')) showBattle();
@@ -75,6 +123,7 @@ async function poll() {
     need = r.need;
     runQueue();
   }
+  WS.stop('state', { room: null });
 }
 
 // ------------------------------------------------------------------ battle board

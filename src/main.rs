@@ -6,6 +6,7 @@ mod data;
 mod engine;
 mod names;
 mod rng;
+mod ws;
 
 use accounts::{store, Db, Op, User};
 use data::*;
@@ -24,7 +25,8 @@ type B = Battle<'static, 'static, PyRandom>;
 /// seconds a ranked player has for each move; running out loses the battle
 const TURN_SECS: u64 = 90;
 const MAX_ROOMS: usize = 500;
-const MAX_CONNECTIONS: usize = 400;
+// each open page holds one WebSocket (or, without one, 1-2 long polls) plus short requests
+const MAX_CONNECTIONS: usize = 1500;
 
 struct Player {
     token: String,
@@ -880,6 +882,14 @@ fn api_queue_leave(req: &Req) -> Resp {
     ok(json!({"ok": true}))
 }
 
+/// am I queued, and has a match been found? (sent by GET /api/queue and the WebSocket)
+fn queue_json(lb: &Lobby, uid: i64) -> Value {
+    let game = lb.active.get(&uid).map(|(c, t, s)| json!({"room": c, "token": t, "side": s}));
+    let me = lb.queue.iter().find(|q| q.uid == uid);
+    json!({"v": lb.version, "queued": me.is_some(), "waited": me.map(|q| q.since.elapsed().as_secs()),
+           "inQueue": lb.queue.len(), "game": game})
+}
+
 /// long poll: am I queued, and has a match been found?
 fn api_queue(req: &Req) -> Resp {
     let Some(u) = req.user() else { return fail(401, "log in first") };
@@ -891,11 +901,8 @@ fn api_queue(req: &Req) -> Resp {
         if let Some(q) = lb.queue.iter_mut().find(|q| q.uid == u.id) {
             q.seen = Instant::now();
         }
-        let game = lb.active.get(&u.id).map(|(c, t, s)| json!({"room": c, "token": t, "side": s}));
-        if lb.version != v || game.is_some() || Instant::now() >= deadline {
-            let me = lb.queue.iter().find(|q| q.uid == u.id);
-            return ok(json!({"v": lb.version, "queued": me.is_some(), "waited": me.map(|q| q.since.elapsed().as_secs()),
-                             "inQueue": lb.queue.len(), "game": game}));
+        if lb.version != v || lb.active.contains_key(&u.id) || Instant::now() >= deadline {
+            return ok(queue_json(&lb, u.id));
         }
         let left = deadline.saturating_duration_since(Instant::now()).min(Duration::from_secs(5));
         lb = h.cv.wait_timeout(lb, left).unwrap_or_else(|e| e.into_inner()).0;
@@ -913,12 +920,27 @@ fn api_leaderboard(req: &Req) -> Resp {
     while d.version == v && Instant::now() < deadline {
         d = s.cv.wait_timeout(d, deadline.saturating_duration_since(Instant::now())).unwrap_or_else(|e| e.into_inner()).0;
     }
-    let mut rows: Vec<&User> = d.users.values().filter(|u| !u.banned).collect();
-    rows.sort_by(|a, b| b.rating.partial_cmp(&a.rating).unwrap().then(a.name.cmp(&b.name)));
-    let my_rank = me.and_then(|id| rows.iter().position(|u| u.id == id)).map(|p| p + 1);
-    let top: Vec<Value> = rows.iter().take(100).enumerate().map(|(i, u)| json!({"rank": i + 1, "name": u.name, "rating": u.rating.round(),
-        "wins": u.wins, "losses": u.losses, "draws": u.draws, "me": Some(u.id) == me})).collect();
-    ok(json!({"v": d.version, "top": top, "myRank": my_rank, "players": rows.len(), "inQueue": in_queue, "live": live}))
+    drop(d);
+    ok(board_json(me, in_queue, live))
+}
+
+/// sorted leaderboard, built once per accounts version and shared by every request / socket:
+/// (version, [(user id, row without "me")], user ids in rank order)
+static BOARD: Mutex<Option<(u64, Vec<(i64, Value)>, Vec<i64>)>> = Mutex::new(None);
+fn board_json(me: Option<i64>, in_queue: usize, live: usize) -> Value {
+    let mut cache = BOARD.lock().unwrap_or_else(|e| e.into_inner());
+    let d = db();
+    if cache.as_ref().map_or(true, |c| c.0 != d.version) {
+        let mut rows: Vec<&User> = d.users.values().filter(|u| !u.banned).collect();
+        rows.sort_by(|a, b| b.rating.partial_cmp(&a.rating).unwrap().then(a.name.cmp(&b.name)));
+        let top = rows.iter().take(100).enumerate().map(|(i, u)| (u.id, json!({"rank": i + 1, "name": u.name, "rating": u.rating.round(),
+            "wins": u.wins, "losses": u.losses, "draws": u.draws}))).collect();
+        *cache = Some((d.version, top, rows.iter().map(|u| u.id).collect()));
+    }
+    let (v, top, order) = cache.as_ref().unwrap();
+    let top: Vec<Value> = top.iter().map(|(id, r)| { let mut r = r.clone(); r["me"] = json!(Some(*id) == me); r }).collect();
+    let my_rank = me.and_then(|id| order.iter().position(|&u| u == id)).map(|p| p + 1);
+    json!({"v": v, "top": top, "myRank": my_rank, "players": order.len(), "inQueue": in_queue, "live": live})
 }
 
 // ------------------------------------------------------------------ admin API
@@ -1167,6 +1189,21 @@ fn api_forfeit(req: &Req) -> Resp {
 }
 
 /// long poll: returns as soon as the room version is past `v` (or after ~20 s)
+/// a battle room as one player sees it, with the events after `since` (sent by GET /api/state and the
+/// WebSocket); {"error": ...} if the room is gone or the token isn't a player's
+fn state_json(lb: &Lobby, code: &str, token: &str, since: usize) -> Value {
+    let Some(room) = lb.rooms.get(code) else { return json!({"error": "no such room"}) };
+    let Some(side) = side_of(room, token) else { return json!({"error": "not a player in this room"}) };
+    let names: Vec<Value> = room.players.iter().map(|p| p.as_ref().map(|p| json!(p.name)).unwrap_or(Value::Null)).collect();
+    let ev: Vec<&Value> = room.events.iter().skip(since).map(|e| &e[side]).collect();
+    let clock = room.deadline.map(|(s, t)| json!({"side": s, "ms": t.saturating_duration_since(Instant::now()).as_millis() as u64}));
+    json!({
+        "v": room.version, "side": side, "players": names, "vsai": room.vsai, "ranked": room.ranked,
+        "started": room.battle.is_some(), "events": ev, "total": room.events.len(),
+        "need": need_view(room, side), "over": room.over, "how": room.how, "clock": clock, "result": room.result,
+    })
+}
+
 fn api_state(req: &Req) -> Resp {
     let code = req.q("room").to_string();
     let token = req.room_token();
@@ -1177,16 +1214,9 @@ fn api_state(req: &Req) -> Resp {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         let Some(room) = lb.rooms.get(&code) else { return err("no such room") };
-        let Some(side) = side_of(room, &token) else { return fail(403, "not a player in this room") };
+        if side_of(room, &token).is_none() { return fail(403, "not a player in this room") }
         if room.version > v || Instant::now() >= deadline {
-            let names: Vec<Value> = room.players.iter().map(|p| p.as_ref().map(|p| json!(p.name)).unwrap_or(Value::Null)).collect();
-            let ev: Vec<&Value> = room.events.iter().skip(since).map(|e| &e[side]).collect();
-            let clock = room.deadline.map(|(s, t)| json!({"side": s, "ms": t.saturating_duration_since(Instant::now()).as_millis() as u64}));
-            return ok(json!({
-                "v": room.version, "side": side, "players": names, "vsai": room.vsai, "ranked": room.ranked,
-                "started": room.battle.is_some(), "events": ev, "total": room.events.len(),
-                "need": need_view(room, side), "over": room.over, "how": room.how, "clock": clock, "result": room.result,
-            }));
+            return ok(state_json(&lb, &code, &token, since));
         }
         let left = deadline.saturating_duration_since(Instant::now());
         lb = h.cv.wait_timeout(lb, left).unwrap_or_else(|e| e.into_inner()).0;
@@ -1322,6 +1352,22 @@ fn handle(mut s: TcpStream) {
     // general flood guard per address (long polls count too, so this is generous)
     if accounts::limited(&format!("req:{ip}"), 600, 60) {
         return respond(&mut s, 429, "application/json", br#"{"error":"too many requests, slow down"}"#, "");
+    }
+    // WebSocket push channel: same-origin pages only (a socket carries the login cookie, so other sites must
+    // not open one)
+    if method == "GET" && path == "/ws" {
+        let origin_ok = match (headers.get("origin"), headers.get("host")) {
+            (Some(o), Some(h)) => o.split_once("://").map(|x| x.1).unwrap_or(o) == h,
+            _ => false,
+        };
+        let upgrade = headers.get("upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
+        let Some(key) = headers.get("sec-websocket-key").cloned().filter(|k| upgrade && origin_ok && k.len() <= 64) else {
+            return respond(&mut s, 400, "application/json", br#"{"error":"bad websocket request"}"#, "");
+        };
+        let secure = headers.get("x-forwarded-proto").is_some_and(|p| p == "https");
+        let req = Req { method, path, query: HashMap::new(), body: Value::Null, headers, ip, secure };
+        let _ = s.set_read_timeout(None);
+        return ws::serve(s, r, req, &key);
     }
     if method == "GET" && !path.starts_with("/api/") {
         return serve_static(&mut s, &path);

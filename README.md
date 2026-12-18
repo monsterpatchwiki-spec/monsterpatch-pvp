@@ -65,6 +65,7 @@ teams are kept in the database.
 
 ## Files
 - `src/main.rs` — HTTP server, routes, rooms, ranked queue and clock, team checks, admin API
+- `src/ws.rs` — WebSocket push (`/ws`): the page subscribes to its battle, the ranked queue and the leaderboard, and the server pushes each as it changes (same JSON as `/api/state`, `/api/queue`, `/api/leaderboard`, which stay as the fallback if the socket can't connect). Moves and other actions are still POSTs.
 - `src/accounts.rs` — accounts, sessions, ratings, matches, bans, saved teams, storage (Neon or local file)
 - `src/engine.rs`, `src/data.rs` — copy of the sim engine with PvP stepping (`pvp_next` / `pvp_act`)
   and `compile_custom` for team-builder builds

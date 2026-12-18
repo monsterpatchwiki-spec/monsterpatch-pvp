@@ -196,7 +196,7 @@ async function refreshMe() {
   try { const r = await api('/api/me'); ME = r.me; MAIL = r.mail; } catch { ME = null; }
   renderAccount();
 }
-function setMe(r) { ME = r.me; renderAccount(); pullTeams(); }
+function setMe(r) { ME = r.me; renderAccount(); pullTeams(); WS.reset(); }
 $('btnLogin').onclick = async () => {
   try { setMe(await api('/api/login', { name: $('liName').value.trim(), password: $('liPass').value })); $('liPass').value = ''; showTab('ranked'); lobbyMsg(`Logged in as ${ME.name}.`, true); }
   catch (e) { lobbyMsg(e.message); }
@@ -206,7 +206,7 @@ $('btnSignup').onclick = async () => {
   try { setMe(await api('/api/signup', { name: $('suName').value.trim(), email: $('suEmail').value.trim(), password: $('suPass').value })); $('suPass').value = ''; showTab('ranked'); lobbyMsg(`Welcome, ${ME.name}!`, true); }
   catch (e) { lobbyMsg(e.message); }
 };
-$('btnLogout').onclick = async () => { await api('/api/logout', {}).catch(() => { }); ME = null; queueOn = false; renderAccount(); showTab('ranked'); };
+$('btnLogout').onclick = async () => { await api('/api/logout', {}).catch(() => { }); ME = null; queueOn = false; renderAccount(); showTab('ranked'); WS.reset(); };
 $('lnkForgot').onclick = e => { e.preventDefault(); $('forgotBox').classList.toggle('hidden'); };
 $('btnForgot').onclick = async () => {
   try { const r = await api('/api/forgot', { email: $('fgEmail').value.trim() }); lobbyMsg(r.msg, true); } catch (e) { lobbyMsg(e.message); }
@@ -226,12 +226,13 @@ async function queueLoop() {
   let v = 0;
   while (queueOn && !sess) {
     let r;
-    try { r = await api(`/api/queue?v=${v}`); } catch (e) { lobbyMsg(e.message); queueOn = false; break; }
+    try { r = (await WS.next('queue', { queue: true })) || await api(`/api/queue?v=${v}`); } catch (e) { lobbyMsg(e.message); queueOn = false; break; }
     v = r.v;
     if (r.game) { queueOn = false; renderQueue(); enterRoom(r.game); return; }
     if (!r.queued) { queueOn = false; break; }
     $('queueInfo').textContent = `Searching… ${r.waited || 0}s · ${r.inQueue} in the queue`;
   }
+  WS.stop('queue', { queue: false });
   renderQueue();
 }
 function renderQueue() {
@@ -281,7 +282,7 @@ async function boardLoop() {
   let v = 0;
   for (;;) {
     let r;
-    try { r = await api(`/api/leaderboard?v=${v}`); } catch { await sleep(5000); continue; }
+    try { r = (await WS.next('board', { board: true })) || await api(`/api/leaderboard?v=${v}`); } catch { await sleep(5000); continue; }
     v = r.v;
     $('boardInfo').textContent = `${r.players} ranked players · ${r.live} battles live · ${r.inQueue} searching${r.myRank ? ` · you are #${r.myRank}` : ''}`;
     $('boardBody').innerHTML = r.top.length ? r.top.map(u => `<tr class="${u.me ? 'me' : ''}"><td>${u.rank}</td><td>${esc(u.name)}</td><td>${u.rating}</td><td>${u.wins}</td><td>${u.losses}</td><td>${u.draws}</td></tr>`).join('')
