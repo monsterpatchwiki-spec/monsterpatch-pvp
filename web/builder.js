@@ -78,7 +78,8 @@ function squadToModel(s, i) {
   const pts = [];
   for (const st of STATS) for (let k = 0; k < (+((s.stats || {})[st] || {}).growth || 0); k++) pts.push(st);
   Object.assign(picks, fitRows(rows.filter(r => r.kind === 'stat'), pts) || {});
-  for (const r of rows) if (!picks[r.level]) picks[r.level] = r.kind === 'move' ? rowOpts(r)[0] : r.kind === 'passive' ? rowOpts(r)[0] : r.options[0];
+  // stat rows the file leaves empty stay empty (unspent growth points)
+  for (const r of rows) if (!picks[r.level] && r.kind !== 'stat') picks[r.level] = rowOpts(r)[0];
   const vibe = String(s.vibe || '').split(/\s/)[0];
   return {
     key: e.key, nick: String(s.nickname || '').slice(0, 20), slot: +s.slot || DEFAULT_SLOTS[i], item: up(s.item) === 'NONE' ? '' : up(s.item),
@@ -175,24 +176,16 @@ function setMoves(e, m, list) {
   Object.assign(m.picks, fit);
   m.moves = list;
 }
-/// growth points: give `s` exactly `v` points and keep as many of the other points as still fit the stat rows
+/// growth points the other stats hold, as a list (one entry per point), leaving out `s`
+function otherPoints(g, s) { const out = []; for (const st of STATS) if (st !== s) for (let k = 0; k < g[st]; k++) out.push(st); return out; }
+/// can `s` hold `v` points without moving any other stat's points? (the growth dropdowns grey out the values that can't)
+function growthFits(e, g, s, v) { return !!fitRows(e.growth.rows.filter(r => r.kind === 'stat'), [...Array(v).fill(s), ...otherPoints(g, s)]); }
+/// growth points: give `s` exactly `v` points; every other point stays put, and rows nobody needs stay unspent
 function setGrowth(e, m, s, v) {
   const rows = e.growth.rows.filter(r => r.kind === 'stat');
-  const g = growthOf(e, m);
-  // keep every other point that still fits, ATK and MAG points first (so they're the last to be bumped)
-  const others = [];
-  for (const st of ['ATK', 'MAG', ...STATS.filter(x => x !== 'ATK' && x !== 'MAG')]) if (st !== s) for (let k = 0; k < g[st]; k++) others.push(st);
-  let kept = Array(v).fill(s), fit = fitRows(rows, kept);
+  const fit = fitRows(rows, [...Array(v).fill(s), ...otherPoints(growthOf(e, m), s)]);
   if (!fit) return;
-  for (const o of others) { const f = fitRows(rows, [...kept, o]); if (f) { kept.push(o); fit = f; } }
-  // a freed row goes to a stat that isn't ATK or MAG when the row has one (then to the one with the most points),
-  // so taking a point off ATK doesn't push it onto MAG (and back again)
-  const free = r => {
-    const opts = r.options.filter(o => o !== s);
-    const score = o => (o === 'ATK' || o === 'MAG' ? 0 : 100) + g[o];
-    return opts.reduce((a, b) => score(b) > score(a) ? b : a, opts[0]);
-  };
-  for (const r of rows) m.picks[r.level] = fit[r.level] || free(r) || r.options[0];
+  for (const r of rows) m.picks[r.level] = fit[r.level] || '';
 }
 const growthMax = (e, s) => e.growth.rows.filter(r => r.kind === 'stat' && r.options.includes(s)).length;
 
@@ -269,7 +262,7 @@ function tbSlot(slot) {
   const statRows = e.growth.rows.filter(r => r.kind === 'stat').length;
   const stats = STATS.map(s => `<div class="tb-stat"><span class="k">${s}</span>
       <select data-tb="grade" data-slot="${slot}" data-st="${s}">${Object.keys(GRADES).map(x => `<option ${m.grades[s] === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
-      <select data-tb="growth" data-slot="${slot}" data-st="${s}">${Array.from({ length: growthMax(e, s) + 1 }, (_, v) => `<option ${g[s] === v ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      <select data-tb="growth" data-slot="${slot}" data-st="${s}">${Array.from({ length: growthMax(e, s) + 1 }, (_, v) => `<option ${g[s] === v ? 'selected' : ''} ${g[s] !== v && !growthFits(e, g, s, v) ? 'disabled' : ''}>${v}</option>`).join('')}</select>
       <div class="tb-sbar"><div style="width:${Math.max(0, Math.min(100, st[s] / 375 * 100))}%"></div></div><span class="v">${st[s]}</span></div>`).join('');
   const vibe = `<select data-tb="vibe" data-slot="${slot}"><option value="">No vibe</option>${DEX.vibes.map(v => `<option value="${esc(v.name)}" ${v.name === m.vibe ? 'selected' : ''}>${esc(v.name)} (${v.up}+/${v.down}-)</option>`).join('')}</select>`;
   return `<div class="tb-slot"><div class="tb-title tab-slot">SLOT ${slot} <small>${SLOT_NAME[slot]}</small></div>${head}
