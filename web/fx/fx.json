@@ -1,0 +1,1210 @@
+{
+ "AETHER HEAL": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 29,
+  "special": "RemoveDebuff",
+  "w": 30
+ },
+ "AQUA LANCE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 55
+ },
+ "AQUALUNG": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 28,
+  "special": "RemoveAllBuffs",
+  "w": 27
+ },
+ "ARCANA": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 48,
+  "special": "None",
+  "w": 71
+ },
+ "BARRAGE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 43
+ },
+ "BERSERK": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 21,
+  "special": "None",
+  "w": 21
+ },
+ "BIG BRAWL": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 46,
+  "special": "RemoveAllBuffs",
+  "w": 56
+ },
+ "BITE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 40,
+  "special": "None",
+  "w": 57
+ },
+ "BLAZE BLAST": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 54,
+  "special": "None",
+  "w": 57
+ },
+ "BLIZZARD BEAM": {
+  "audio": null,
+  "delayed": false,
+  "frames": 10,
+  "h": 151,
+  "special": "None",
+  "w": 59
+ },
+ "BLIZZARD LANCE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "RemoveAllBuffs",
+  "w": 47
+ },
+ "BLOSSOM": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 28,
+  "special": "RemoveDebuff",
+  "w": 30
+ },
+ "BOLT": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 48,
+  "special": "None",
+  "w": 29
+ },
+ "BONK": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 34,
+  "special": "None",
+  "w": 48
+ },
+ "BOULDER BREAK": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 36,
+  "special": "None",
+  "w": 47
+ },
+ "BRAMBLE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 28,
+  "special": "None",
+  "w": 30
+ },
+ "BREATH": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 40,
+  "special": "None",
+  "w": 57
+ },
+ "BULWARK": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 24,
+  "special": "None",
+  "w": 26
+ },
+ "CACTUS BASH": {
+  "audio": null,
+  "delayed": false,
+  "frames": 10,
+  "h": 151,
+  "special": "RemoveAllBuffs",
+  "w": 55
+ },
+ "CHOMP": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 40,
+  "special": "None",
+  "w": 57
+ },
+ "CLAWS": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 26,
+  "special": "None",
+  "w": 26
+ },
+ "CLOBBER": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 43
+ },
+ "CRUSH": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 40,
+  "special": "None",
+  "w": 57
+ },
+ "CRUSHING JAWS": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 40,
+  "special": "None",
+  "w": 57
+ },
+ "DANCE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 27,
+  "special": "None",
+  "w": 47
+ },
+ "DARK CHOMP": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 35,
+  "special": "None",
+  "w": 63
+ },
+ "DARK MATTER": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 35,
+  "special": "None",
+  "w": 63
+ },
+ "DARK SONG": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 27,
+  "special": "None",
+  "w": 47
+ },
+ "DAYDREAM": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 52
+ },
+ "DAZZLE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 48,
+  "special": "None",
+  "w": 71
+ },
+ "DELUGE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 52,
+  "special": "None",
+  "w": 66
+ },
+ "DEWDROP": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 30,
+  "special": "None",
+  "w": 22
+ },
+ "DOOMSDAY": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 35,
+  "special": "RemoveBuff",
+  "w": 63
+ },
+ "DOUBLE BUBBLE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 24,
+  "special": "None",
+  "w": 24
+ },
+ "DRACO BITE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 40,
+  "special": "RemoveAllBuffs",
+  "w": 57
+ },
+ "DRAGON BEAM": {
+  "audio": null,
+  "delayed": false,
+  "frames": 10,
+  "h": 151,
+  "special": "None",
+  "w": 55
+ },
+ "ENDLESS VINES": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 28,
+  "special": "None",
+  "w": 30
+ },
+ "ENERGY WIPE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 39,
+  "special": "None",
+  "w": 41
+ },
+ "ENFLAME": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 29,
+  "special": "None",
+  "w": 33
+ },
+ "EXPLODE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 54,
+  "special": "None",
+  "w": 57
+ },
+ "FAERIE FIRE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 54,
+  "special": "None",
+  "w": 57
+ },
+ "FIERY HORNS": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 43
+ },
+ "FIERY REIGN": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 54,
+  "special": "None",
+  "w": 57
+ },
+ "FIRE BEAM": {
+  "audio": null,
+  "delayed": false,
+  "frames": 10,
+  "h": 151,
+  "special": "None",
+  "w": 55
+ },
+ "FIRE BREATH": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 54,
+  "special": "None",
+  "w": 57
+ },
+ "FIRE FLOWER": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 43
+ },
+ "FIRE TOWER": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 47
+ },
+ "FIREBALL": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 29,
+  "special": "None",
+  "w": 33
+ },
+ "FLARE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 53
+ },
+ "FORTIFY": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 24,
+  "special": "None",
+  "w": 26
+ },
+ "FROST PUNCH": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 47
+ },
+ "GHOST BREATH": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 42,
+  "special": "None",
+  "w": 40
+ },
+ "GLACIAL ORBS": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 39,
+  "special": "None",
+  "w": 44
+ },
+ "GLITTER": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "RemoveBuff",
+  "w": 52
+ },
+ "GRAND AURA": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 49,
+  "special": "None",
+  "w": 60
+ },
+ "GRIND": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 26,
+  "special": "None",
+  "w": 26
+ },
+ "GUARD UP": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 24,
+  "special": "None",
+  "w": 26
+ },
+ "HAMMER": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 42,
+  "special": "None",
+  "w": 61
+ },
+ "HARMONIZE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 49,
+  "special": "None",
+  "w": 60
+ },
+ "HEAL DANCE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 28,
+  "special": "None",
+  "w": 30
+ },
+ "HEALING WIND": {
+  "audio": null,
+  "delayed": false,
+  "frames": 10,
+  "h": 151,
+  "special": "None",
+  "w": 55
+ },
+ "HEAT SHIELD": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 48,
+  "special": "None",
+  "w": 36
+ },
+ "HEX": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 54,
+  "special": "RemoveAllBuffs",
+  "w": 57
+ },
+ "HORN": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 43
+ },
+ "INFERNO PUNCH": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 47
+ },
+ "JUGGERNAUT": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 29,
+  "special": "None",
+  "w": 42
+ },
+ "JUMP KICK": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 43
+ },
+ "JUSTICE PUNCH": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 47
+ },
+ "KISS": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 20,
+  "special": "None",
+  "w": 30
+ },
+ "LEAF BEAM": {
+  "audio": null,
+  "delayed": false,
+  "frames": 10,
+  "h": 151,
+  "special": "None",
+  "w": 55
+ },
+ "LEAF STORM": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 44,
+  "special": "RemoveAllBuffs",
+  "w": 49
+ },
+ "LICK": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "RemoveAllBuffs",
+  "w": 43
+ },
+ "LIGHT CANNON": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 49,
+  "special": "RemoveAllBuffs",
+  "w": 60
+ },
+ "LIGHT RAIN": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 28,
+  "special": "None",
+  "w": 27
+ },
+ "LIGHT SHIELD": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 47
+ },
+ "LIGHT SONG": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 27,
+  "special": "None",
+  "w": 47
+ },
+ "LUSTER BEAM": {
+  "audio": null,
+  "delayed": false,
+  "frames": 10,
+  "h": 151,
+  "special": "None",
+  "w": 55
+ },
+ "MAELSTROM": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 39,
+  "special": "None",
+  "w": 44
+ },
+ "MAGIC BLAST": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 48,
+  "special": "None",
+  "w": 71
+ },
+ "MAGIC SONG": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 27,
+  "special": "RemoveDebuff",
+  "w": 47
+ },
+ "METAL BALL": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 32,
+  "special": "None",
+  "w": 49
+ },
+ "METEOR": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 50
+ },
+ "MURK": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 72,
+  "special": "None",
+  "w": 72
+ },
+ "NEEDLE LANCE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 43
+ },
+ "NIBBLE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 31,
+  "special": "None",
+  "w": 33
+ },
+ "NIGHTMARE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 40,
+  "special": "RemoveAllBuffs",
+  "w": 61
+ },
+ "OBLIVION": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 35,
+  "special": "None",
+  "w": 63
+ },
+ "PETAL": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 28,
+  "special": "None",
+  "w": 30
+ },
+ "POCO SONG": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 47
+ },
+ "POISON BITE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 40,
+  "special": "None",
+  "w": 61
+ },
+ "POISON CLOUD": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 40,
+  "special": "None",
+  "w": 61
+ },
+ "POISON PUNCH": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 47
+ },
+ "PSIONIC": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 48,
+  "special": "None",
+  "w": 71
+ },
+ "PUMMEL": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 43
+ },
+ "PUNCH": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 31,
+  "special": "None",
+  "w": 33
+ },
+ "QUADRA LANCE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 24,
+  "special": "RemoveBuff",
+  "w": 26
+ },
+ "QUAKE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 44,
+  "special": "None",
+  "w": 42
+ },
+ "RADIANCE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 49,
+  "special": "ReduceCooldowns",
+  "w": 60
+ },
+ "RAZOR": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 24,
+  "special": "RemoveBuff",
+  "w": 26
+ },
+ "RECKLESS PUNCH": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 48,
+  "special": "None",
+  "w": 71
+ },
+ "REND": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 40,
+  "special": "None",
+  "w": 61
+ },
+ "ROCK SPELL": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 48,
+  "special": "None",
+  "w": 71
+ },
+ "ROOT": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 26,
+  "special": "None",
+  "w": 26
+ },
+ "SCATHE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 32,
+  "special": "None",
+  "w": 43
+ },
+ "SCORCH": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 48,
+  "special": "RemoveAllBuffs",
+  "w": 36
+ },
+ "SEISMIC PULSE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 10,
+  "h": 61,
+  "special": "None",
+  "w": 59
+ },
+ "SHADE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 26,
+  "special": "None",
+  "w": 26
+ },
+ "SHADOW": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 28,
+  "special": "None",
+  "w": 27
+ },
+ "SHADOW AXE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 35,
+  "special": "None",
+  "w": 63
+ },
+ "SHARDS": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 24,
+  "special": "None",
+  "w": 26
+ },
+ "SHOCK PUNCH": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 47
+ },
+ "SKEWER": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 24,
+  "special": "None",
+  "w": 26
+ },
+ "SKY CANNON": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 28,
+  "special": "None",
+  "w": 27
+ },
+ "SKYDIVE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 32,
+  "special": "None",
+  "w": 43
+ },
+ "SLASH": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 54
+ },
+ "SNEAKY STRIKES": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 48,
+  "special": "None",
+  "w": 71
+ },
+ "SOUL PUNCH": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "RemoveBuff",
+  "w": 47
+ },
+ "SPIKY TAIL": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 40,
+  "special": "RemoveAllBuffs",
+  "w": 57
+ },
+ "SPORES": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 42,
+  "special": "None",
+  "w": 40
+ },
+ "STAB": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 31,
+  "special": "None",
+  "w": 33
+ },
+ "STAR": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 52
+ },
+ "STARBOLT": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 52
+ },
+ "STARLIGHT": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 49,
+  "special": "None",
+  "w": 60
+ },
+ "STEAM SHOOT": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 39,
+  "special": "None",
+  "w": 44
+ },
+ "STEEL BLADE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 72,
+  "special": "None",
+  "w": 72
+ },
+ "TAIL SLAM": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 54
+ },
+ "TALONS": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 43
+ },
+ "TANTRUM": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 46,
+  "special": "None",
+  "w": 56
+ },
+ "TERRA CRUSH": {
+  "audio": null,
+  "delayed": false,
+  "frames": 10,
+  "h": 61,
+  "special": "None",
+  "w": 59
+ },
+ "THUNDERCLAP": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "RemoveAllBuffs",
+  "w": 47
+ },
+ "THWACK": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 28,
+  "special": "None",
+  "w": 30
+ },
+ "TIDAL WAVE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 32,
+  "special": "None",
+  "w": 59
+ },
+ "TIME BREAK": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 29,
+  "special": "None",
+  "w": 30
+ },
+ "TIME TRAVEL": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 29,
+  "special": "None",
+  "w": 30
+ },
+ "TITAN BASH": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 32,
+  "special": "None",
+  "w": 49
+ },
+ "TORRENT": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 30,
+  "special": "None",
+  "w": 22
+ },
+ "UPPERCUT": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 26,
+  "special": "None",
+  "w": 26
+ },
+ "VINE SLASH": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 42,
+  "special": "None",
+  "w": 40
+ },
+ "VOLCANO": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 54,
+  "special": "None",
+  "w": 57
+ },
+ "WAVE SPLASH": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 72,
+  "special": "None",
+  "w": 72
+ },
+ "WHIRL": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 22,
+  "special": "RemoveBuff",
+  "w": 44
+ },
+ "WILD WIND": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 44,
+  "special": "None",
+  "w": 49
+ },
+ "WILDFIRE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 54,
+  "special": "None",
+  "w": 57
+ },
+ "WILDGROWTH": {
+  "audio": null,
+  "delayed": false,
+  "frames": 10,
+  "h": 151,
+  "special": "None",
+  "w": 55
+ },
+ "WINGS": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 54
+ },
+ "WISPS": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 29,
+  "special": "RemoveDebuff",
+  "w": 33
+ },
+ "WOODLAND STEP": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 28,
+  "special": "None",
+  "w": 30
+ },
+ "WYRMFLARE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 32,
+  "special": "None",
+  "w": 43
+ },
+ "WYVERN ASCENT": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 32,
+  "special": "None",
+  "w": 43
+ },
+ "ZAP": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 40,
+  "special": "None",
+  "w": 58
+ },
+ "ZAP TACKLE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 45,
+  "special": "None",
+  "w": 47
+ }
+}

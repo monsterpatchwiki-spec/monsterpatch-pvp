@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monsterpatch PvP</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>MONSTERPATCH <span>PvP</span></h1>
+  <div id="roomTag" class="hidden"></div>
+</header>
+
+<!-- ============ LOBBY ============ -->
+<main id="lobby">
+  <section class="panel">
+    <h2>1. YOUR TEAM</h2>
+    <div class="row">
+      <label>Name <input id="pname" maxlength="24" placeholder="Player"></label>
+    </div>
+    <div class="row">
+      <button class="btn" id="btnImport">IMPORT SQUAD FILE</button>
+      <button class="btn" id="btnPaste">PASTE SQUAD JSON</button>
+      <button class="btn alt" id="btnRandom">RANDOM TEAM</button>
+    </div>
+    <p class="note">Use EXPORT SQUAD in the team builder, then import the file here. Only fully evolved MoNs are in the battle data for now. Everyone battles at level 100.</p>
+    <textarea id="pasteBox" class="hidden" placeholder="Paste the squad JSON here, then press PASTE SQUAD JSON again"></textarea>
+    <div id="teamView" class="teamview"></div>
+  </section>
+
+  <section class="panel">
+    <h2>2. PLAY</h2>
+    <div class="row">
+      <button class="btn big" id="btnCreate">CREATE ROOM</button>
+      <button class="btn big alt" id="btnAI">PLAY VS AI</button>
+    </div>
+    <div class="row">
+      <input id="joinCode" maxlength="5" placeholder="ROOM CODE" class="code">
+      <button class="btn big" id="btnJoin">JOIN ROOM</button>
+    </div>
+    <div id="lobbyMsg" class="msg"></div>
+    <div id="waitBox" class="hidden">
+      <p>Room code: <b id="waitCode" class="code"></b></p>
+      <p>Send this link to your opponent:</p>
+      <div class="row"><input id="shareLink" readonly><button class="btn" id="btnCopy">COPY</button></div>
+      <p class="note">Waiting for them to join…</p>
+    </div>
+  </section>
+</main>
+
+<!-- ============ BATTLE ============ -->
+<main id="battle" class="hidden">
+  <div class="arena-wrap">
+    <div class="sidebar-left">
+      <div class="sidebox">
+        <h3 id="nameFoe">Opponent</h3>
+        <div id="tokFoe" class="tokens"></div>
+      </div>
+      <div class="sidebox">
+        <h3>TURN ORDER</h3>
+        <div id="order" class="order"></div>
+      </div>
+      <div class="sidebox">
+        <h3 id="nameMe">You</h3>
+        <div id="tokMe" class="tokens"></div>
+      </div>
+    </div>
+    <div class="center">
+    <div id="field" class="field">
+      <div id="banner" class="banner"></div>
+    </div>
+    <div class="hudzone"><div id="hudMe" class="hudside"></div><div id="hudFoe" class="hudside"></div></div>
+  <div id="actions" class="actions">
+      <div id="actTitle" class="act-title">Waiting…</div>
+      <div id="moves" class="moves"></div>
+      <div class="row">
+        <button class="btn hidden" id="btnCancel">CANCEL TARGET</button>
+        <button class="btn danger" id="btnForfeit">FORFEIT</button>
+        <button class="btn hidden" id="btnLobby">BACK TO LOBBY</button>
+      </div>
+    </div>
+    </div>
+    <div class="sidebar-right">
+      <h3>BATTLE LOG</h3>
+      <div id="log" class="log"></div>
+    </div>
+  </div>
+  <div id="tip" class="tip hidden"></div>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>
