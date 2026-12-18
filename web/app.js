@@ -249,7 +249,7 @@ function floatText(i, text, cls, delay = 0) {
     old.slice(0, Math.max(0, old.length - 2)).forEach(o => o.remove());   // at most 3 lines per mon
     old.slice(-2).forEach(o => { o._y = (o._y || 0) - 26; o.style.translate = `0 ${o._y}px`; });
     const f = document.createElement('div'); f.className = 'float ' + cls; f.textContent = text; el.appendChild(f);
-    setTimeout(() => f.remove(), 2500);
+    setTimeout(() => f.remove(), 1600);
   }, at - now);
 }
 async function banner(text, ms = 900) { if (queue.length > 6) return; const b = $('banner'); b.textContent = text; b.classList.add('show'); await sleep(ms); b.classList.remove('show'); }

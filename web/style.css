@@ -102,12 +102,12 @@ main#battle { padding: 8px 16px; max-width: 1500px; margin: 0 auto; }
 .hud.active { box-shadow: 0 0 0 2px var(--yellow), 0 0 10px var(--yellow); }
 .hud.targetable { cursor: pointer; animation: pulse .9s infinite; }
 @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 2px var(--red); } 50% { box-shadow: 0 0 0 2px var(--red), 0 0 12px var(--red); } }
-.float { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); font-weight: bold; font-size: 24px; pointer-events: none; text-shadow: -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000, 0 2px 0 #000, 0 -2px 0 #000, 2px 0 0 #000, -2px 0 0 #000; animation: floatFade 2.4s ease-out forwards; transition: translate .25s ease-out; white-space: nowrap; z-index: 5; will-change: translate, opacity, scale; }
+.float { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); font-weight: bold; font-size: 24px; pointer-events: none; text-shadow: -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000, 0 2px 0 #000, 0 -2px 0 #000, 2px 0 0 #000, -2px 0 0 #000; animation: floatFade 1.5s linear forwards; transition: translate .25s ease-out; white-space: nowrap; z-index: 5; will-change: translate, opacity, scale; }
 .float.dmg { color: #ff8a8a; }
 .float.heal { color: #9cf08a; }
 .float.shield { color: #8cc4ff; }
 .float.st { color: #ffe27a; font-size: 17px; }
-@keyframes floatFade { 0% { opacity: 0; scale: .7 } 8% { opacity: 1; scale: 1.1 } 14% { scale: 1 } 80% { opacity: 1 } 100% { opacity: 0 } }
+@keyframes floatFade { 0% { opacity: 0; scale: .7; top: 10px } 10% { opacity: 1; scale: 1.1 } 18% { scale: 1 } 55% { opacity: 1 } 100% { opacity: 0; scale: 1; top: -34px } }
 .banner { position: absolute; left: 50%; top: 18%; transform: translate(-50%, -50%) scale(.9); background: var(--black); color: var(--white); border: 3px solid var(--yellow); border-radius: 10px; padding: 8px 18px; font-weight: bold; font-size: 18px; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none; z-index: 3000; white-space: nowrap; }
 .banner.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 
