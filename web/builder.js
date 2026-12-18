@@ -179,12 +179,20 @@ function setMoves(e, m, list) {
 function setGrowth(e, m, s, v) {
   const rows = e.growth.rows.filter(r => r.kind === 'stat');
   const g = growthOf(e, m);
+  // keep every other point that still fits, ATK and MAG points first (so they're the last to be bumped)
   const others = [];
-  for (const st of STATS) if (st !== s) for (let k = 0; k < g[st]; k++) others.push(st);
-  let fit = null;
-  for (let n = others.length; n >= 0 && !fit; n--) fit = fitRows(rows, [...Array(v).fill(s), ...others.slice(0, n)]);
+  for (const st of ['ATK', 'MAG', ...STATS.filter(x => x !== 'ATK' && x !== 'MAG')]) if (st !== s) for (let k = 0; k < g[st]; k++) others.push(st);
+  let kept = Array(v).fill(s), fit = fitRows(rows, kept);
   if (!fit) return;
-  for (const r of rows) m.picks[r.level] = fit[r.level] || r.options.find(o => o !== s) || r.options[0];
+  for (const o of others) { const f = fitRows(rows, [...kept, o]); if (f) { kept.push(o); fit = f; } }
+  // a freed row goes to a stat that isn't ATK or MAG when the row has one (then to the one with the most points),
+  // so taking a point off ATK doesn't push it onto MAG (and back again)
+  const free = r => {
+    const opts = r.options.filter(o => o !== s);
+    const score = o => (o === 'ATK' || o === 'MAG' ? 0 : 100) + g[o];
+    return opts.reduce((a, b) => score(b) > score(a) ? b : a, opts[0]);
+  };
+  for (const r of rows) m.picks[r.level] = fit[r.level] || free(r) || r.options[0];
 }
 const growthMax = (e, s) => e.growth.rows.filter(r => r.kind === 'stat' && r.options.includes(s)).length;
 
