@@ -3,6 +3,8 @@
 const $ = id => document.getElementById(id);
 const HOUSE_COLOR = { Fireborn: '#d15c62', Atlantian: '#4b689f', Overgrowth: '#A2BA9C', Whimsical: '#d8bc6a', Nightwatch: '#874185', Mystic: '#DE9996', Dragoon: '#342420', Ironclad: '#808a91', Brawler: '#89514E', Normal: '#eadfc1' };
 const HOUSE_ICON = { Fireborn: 1, Atlantian: 2, Overgrowth: 3, Whimsical: 4, Nightwatch: 5, Brawler: 6, Dragoon: 7, Mystic: 8, Ironclad: 9 };
+// moveShade.png slice per house (same order as the game's house sheet); 9 = grey (on cooldown), 10 = cream
+const SHADE = { Fireborn: 0, Atlantian: 1, Overgrowth: 2, Whimsical: 3, Nightwatch: 4, Brawler: 5, Dragoon: 6, Mystic: 7, Ironclad: 8, Normal: 10 };
 const DARK = new Set(['Fireborn', 'Nightwatch', 'Atlantian', 'Dragoon', 'Brawler', 'Ironclad']);
 const SLOT_NAME = { 2: 'Front left', 4: 'Front right', 1: 'Back left', 3: 'Back right' };
 const STATS = ['HP', 'ATK', 'MAG', 'DEF', 'RES', 'SPD'];
@@ -438,11 +440,16 @@ function renderActions() {
   } else title.textContent = `Your ${actor.name} is up. Choose a move:`;
   mv.innerHTML = need.moves.map(m => {
     const d = DEX.moves[m.name] || {};
-    const col = HOUSE_COLOR[d.house] || '#eee';
-    const fg = DARK.has(d.house) ? '#eadfc1' : '#342420';
     const pw = d.type === 'Damage' ? `${d.power}${d.trigger > 1 ? '×' + d.trigger : ''} ${d.scale}` : `${d.type} ${d.power}`;
-    return `<button class="mv ${pickMove && pickMove.idx === m.idx ? 'sel' : ''}" data-idx="${m.idx}" style="background:${col};color:${fg}" ${m.ok ? '' : 'disabled'} data-tip="${esc(moveInfo(m.name))}">
-      <b>${esc(m.name)}</b><small>${pw} · ${m.target}</small><small>${m.ok ? (d.cd ? 'CD ' + d.cd : 'no cooldown') : 'cooldown ' + m.cd}</small></button>`;
+    // the game's move button (ui/moveButton*.png, 120x20) with its house tab (ui/moveShade.png slice)
+    const k = m.ok ? (SHADE[d.house] ?? 10) : 9, col = k % 3, row = Math.floor(k / 3);
+    const sel = pickMove && pickMove.idx === m.idx;
+    return `<div class="mvwrap"><button class="mv ${sel ? 'sel' : ''}" data-idx="${m.idx}" ${m.ok ? '' : 'disabled'} data-tip="${esc(moveInfo(m.name))}">
+      <span class="shade" style="background-position:${col * 50}% ${row * 100 / 3}%"></span>
+      <span class="nm">${esc(m.name)}</span>
+      ${m.ok ? '' : `<span class="cdn"><i></i>${m.cd}</span>`}
+      ${HOUSE_ICON[d.house] ? `<img class="hi" src="assets/House_${HOUSE_ICON[d.house]}.png" alt="">` : ''}
+    </button><small>${pw} · ${m.target}${d.cd ? ' · CD ' + d.cd : ''}</small></div>`;
   }).join('');
   mv.querySelectorAll('.mv').forEach(b => b.onclick = () => chooseMove(+b.dataset.idx));
 }

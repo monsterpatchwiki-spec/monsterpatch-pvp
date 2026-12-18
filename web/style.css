@@ -110,10 +110,19 @@ main#battle { padding: 8px 16px; max-width: 1500px; margin: 0 auto; }
 .act-title { font-weight: bold; margin-bottom: 8px; }
 .moves { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .center { display: flex; flex-direction: column; min-width: 0; container-type: inline-size; }
-.mv { border: 3px solid var(--black); border-radius: 10px; padding: 8px 10px; cursor: pointer; text-align: left; font-family: inherit; color: var(--black); box-shadow: 0 3px 0 var(--black); }
-.mv b { display: block; font-size: 14px; }
-.mv small { display: block; font-size: 11px; opacity: .85; }
-.mv:disabled { opacity: .4; cursor: default; }
-.mv.sel { outline: 4px solid var(--red); }
+.mvwrap { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.mvwrap small { font-size: 11px; color: var(--black); opacity: .8; padding-left: 4px; }
+/* the in-game move button: 120x20 pixel art, scaled up without blur, house tab on the right */
+.mv { position: relative; width: 100%; aspect-ratio: 6 / 1; border: 0; padding: 0 22% 0 5%; cursor: pointer; text-align: left; font-family: inherit; color: var(--black);
+  background: url(ui/moveButton.png) 0 0 / 100% 100% no-repeat; image-rendering: pixelated; display: flex; align-items: center; gap: 6px; container-type: inline-size; transition: translate .08s; }
+.mv .shade { position: absolute; inset: 0; background: url(ui/moveShade.png) no-repeat; background-size: 300% 400%; image-rendering: pixelated; pointer-events: none; }
+.mv .nm { position: relative; font-weight: bold; font-size: clamp(10px, 7.2cqw, 16px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: .5px; }
+.mv .hi { position: absolute; right: 7.5%; top: 50%; height: 52%; translate: 0 -50%; image-rendering: pixelated; pointer-events: none; }
+.mv .cdn { position: relative; margin-left: auto; display: inline-flex; align-items: center; gap: 2px; font-weight: bold; font-size: clamp(10px, 6cqw, 14px); }
+.mv .cdn i { display: block; width: 1.1em; height: 1.1em; background: url(ui/coolDown.png) 0 0 / 100% 100% no-repeat; image-rendering: pixelated; }
+.mv:hover:not(:disabled), .mv.sel { background-image: url(ui/moveButtonSel.png); translate: 0 -2px; }
+.mv.sel { filter: drop-shadow(0 0 4px var(--red)); }
+.mv:disabled { background-image: url(ui/moveButtonOff.png); cursor: default; }
+.mv:disabled .nm { opacity: .55; }
 .tip { position: fixed; z-index: 9999; max-width: 320px; background: var(--black); color: var(--white); border: 2px solid var(--yellow); border-radius: 8px; padding: 8px 10px; font-size: 12px; pointer-events: none; }
 @media (max-width: 1000px) { .arena-wrap { grid-template-columns: 1fr; } .log { height: 200px; } main#lobby { grid-template-columns: 1fr; } .moves { grid-template-columns: repeat(2, 1fr); } }
