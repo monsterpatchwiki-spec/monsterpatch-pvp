@@ -81,6 +81,7 @@
       <h2>TEAM BUILDER</h2>
       <div class="row">
         <select id="bTeams"></select>
+        <button class="btn alt saveTeam" id="bSaveBtn" disabled>SAVE TEAM</button>
         <button class="btn" id="bNew">NEW TEAM</button>
         <button class="btn" id="bRename">RENAME</button>
         <button class="btn" id="bCopy">COPY</button>
@@ -98,6 +99,7 @@
       <div id="bCheck" class="msg"></div>
     </div>
     <div id="builder" class="builder"></div>
+    <div id="saveBar" class="savebar hidden"><b>Unsaved changes</b><button class="btn alt saveTeam">SAVE TEAM</button><button class="btn danger" id="bDiscard">DISCARD</button></div>
   </section>
 
   <section class="tab hidden" id="tab-board">

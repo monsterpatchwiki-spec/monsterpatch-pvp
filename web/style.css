@@ -275,3 +275,4 @@ table.board td.acts { display: flex; flex-wrap: wrap; gap: 4px; }
 .tcard .tstats b { font-size: 12px; }
 .tcard .tstats small { color: #3f7d2c; font-weight: bold; margin-left: 1px; }
 .tcard .tstats i { font-style: normal; color: var(--red); font-size: 9px; margin-left: 1px; }
+.savebar { grid-column: 1 / -1; position: sticky; bottom: 10px; z-index: 50; justify-self: center; display: flex; gap: 12px; align-items: center; padding: 8px 14px; background: var(--white); border: 3px solid var(--black); outline: 2px solid var(--yellow); border-radius: 10px; }

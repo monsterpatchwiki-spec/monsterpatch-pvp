@@ -34,36 +34,52 @@ async function aiTeam() {
 function saveTeams() {
   localStorage.setItem('mppvp_teams', JSON.stringify(TEAMS));
   localStorage.setItem('mppvp_active', String(ACTIVE));
-  if (ME) pushTeams();
+  localStorage.removeItem('mppvp_synced');   // set again once the account has this version
+  if (ME) pushTeams(); else syncNote('Saved on this device. Log in to keep your teams on your account.');
 }
-// logged in: the account keeps the teams (saved a moment after each change), this device keeps a copy
+// logged in: the account keeps the teams (sent a moment after each save), this device keeps a copy
 let pushTimer = null;
 function syncNote(t) { const n = $('teamSync'); if (n) n.textContent = t; }
 function pushTeams() {
   clearTimeout(pushTimer);
   syncNote('Saving to your account…');
-  pushTimer = setTimeout(async () => {
-    try { await api('/api/teams', { teams: TEAMS, active: ACTIVE }); syncNote(`Saved to ${ME ? ME.name : 'your account'}.`); }
+  const mine = pushTimer = setTimeout(async () => {
+    try { await api('/api/teams', { teams: TEAMS, active: ACTIVE }); if (mine === pushTimer && ME) localStorage.setItem('mppvp_synced', ME.name); syncNote(`Saved to ${ME ? ME.name : 'your account'}.`); }
     catch (e) { syncNote('Not saved to your account: ' + e.message); }
   }, 700);
 }
+/// a squad as text with its fields in a fixed order (the server sends them back in another order)
+function squadKey(t) {
+  const sort = x => Array.isArray(x) ? x.map(sort) : x && typeof x === 'object' ? Object.fromEntries(Object.keys(x).sort().map(k => [k, sort(x[k])])) : x;
+  return JSON.stringify(sort(t.squad || []));
+}
 /// after logging in: load the account's teams, adding any teams from this device it doesn't have yet
+/// (none when this device's copy is already the account's: then the account's list is the newer one)
 async function pullTeams() {
   if (!ME) { syncNote('Log in to keep your teams on your account.'); return; }
   let r;
   try { r = await api('/api/teams'); } catch (e) { syncNote('Could not load your account teams: ' + e.message); return; }
-  const key = t => JSON.stringify(t.squad || []);
+  const key = squadKey, editing = bDirty ? activeTeam() : null;
   const server = Array.isArray(r.teams) ? r.teams : [];
   const have = new Set(server.map(key));
-  const extra = TEAMS.filter(t => (t.squad || []).length && !have.has(key(t)));
-  const merged = [...server, ...extra].slice(0, 50);
+  const extra = localStorage.getItem('mppvp_synced') === ME.name ? [] : TEAMS.filter(t => (t.squad || []).length && !have.has(key(t)));
+  // drop exact copies (same name and same squad), which an earlier bug added on every page load
+  const seen = new Set(), all = [...server, ...extra], same = t => t.name + key(t);
+  const merged = all.filter(t => !(t.squad || []).length || (!seen.has(same(t)) && seen.add(same(t)))).slice(0, 50);
+  const was = server[+r.active || 0];
   TEAMS = merged.length ? merged : [{ name: 'Team 1', squad: [] }];
-  ACTIVE = Math.min(server.length ? (+r.active || 0) : 0, TEAMS.length - 1);
+  ACTIVE = was ? Math.max(0, TEAMS.findIndex(t => same(t) === same(was))) : 0;
+  if (editing) { // unsaved edits in the builder: stay on the team they belong to
+    let i = TEAMS.findIndex(t => key(t) === key(editing));
+    if (i < 0) { TEAMS.push({ name: editing.name, squad: [] }); i = TEAMS.length - 1; }
+    ACTIVE = i;
+  }
   localStorage.setItem('mppvp_teams', JSON.stringify(TEAMS));
   localStorage.setItem('mppvp_active', String(ACTIVE));
-  if (extra.length || !server.length) pushTeams(); else syncNote(`Saved to ${ME.name}.`);
+  if (extra.length || !server.length || merged.length !== server.length) pushTeams();
+  else { localStorage.setItem('mppvp_synced', ME.name); syncNote(`Saved to ${ME.name}.`); }
   renderTeams();
-  if (curTab === 'builder') { bLoad(); renderBuilder(); }
+  if (curTab === 'builder' && !bDirty) { bLoad(); renderBuilder(); }
 }
 function activeTeam() { return TEAMS[ACTIVE] || null; }
 function teamOut() { return ((activeTeam() || {}).squad || []).filter(s => s && s.mon).map((s, i) => ({ ...s, slot: s.slot || DEFAULT_SLOTS[i] })); }
@@ -77,7 +93,7 @@ function entryOf(slot) {
 function renderTeams() {
   const opts = TEAMS.map((t, i) => `<option value="${i}" ${i === ACTIVE ? 'selected' : ''}>${esc(t.name)} (${(t.squad || []).filter(s => s && s.mon).length})</option>`).join('');
   document.querySelectorAll('.teampick').forEach(p => {
-    p.innerHTML = `<div class="row"><select class="teamSel">${opts}</select><button class="btn small" data-goto="builder">EDIT TEAMS</button></div>`;
+    p.innerHTML = `<div class="row"><select class="teamSel">${opts}</select><button class="btn small" data-goto="builder">EDIT TEAMS</button></div>${bDirty ? '<p class="note">This team has unsaved changes in the TEAM BUILDER. Battles use the saved version below.</p>' : ''}`;
   });
   $('bTeams').innerHTML = opts;
   const squad = teamOut();
@@ -102,12 +118,15 @@ function renderTeams() {
 }
 document.addEventListener('change', ev => {
   if (ev.target.classList.contains('teamSel') || ev.target.id === 'bTeams') {
+    if (!dropEditsOk()) { renderTeams(); return; }
     ACTIVE = +ev.target.value; saveTeams(); renderTeams(); bLoad(); renderBuilder();
   }
 });
-$('bNew').onclick = () => { TEAMS.push({ name: `Team ${TEAMS.length + 1}`, squad: [] }); ACTIVE = TEAMS.length - 1; saveTeams(); renderTeams(); bLoad(); renderBuilder(); };
+$('bNew').onclick = () => { if (!dropEditsOk()) return; TEAMS.push({ name: `Team ${TEAMS.length + 1}`, squad: [] }); ACTIVE = TEAMS.length - 1; saveTeams(); renderTeams(); bLoad(); renderBuilder(); };
 $('bRename').onclick = () => { const n = prompt('Team name', activeTeam().name); if (n && n.trim()) { activeTeam().name = n.trim().slice(0, 30); saveTeams(); renderTeams(); } };
-$('bCopy').onclick = () => { TEAMS.push({ name: activeTeam().name + ' copy', squad: JSON.parse(JSON.stringify(activeTeam().squad)) }); ACTIVE = TEAMS.length - 1; saveTeams(); renderTeams(); bLoad(); renderBuilder(); };
+$('bCopy').onclick = () => { if (!dropEditsOk()) return; TEAMS.push({ name: activeTeam().name + ' copy', squad: JSON.parse(JSON.stringify(activeTeam().squad)) }); ACTIVE = TEAMS.length - 1; saveTeams(); renderTeams(); bLoad(); renderBuilder(); };
+document.querySelectorAll('.saveTeam').forEach(b => { b.onclick = () => bSave(); });
+$('bDiscard').onclick = () => { if (dropEditsOk()) { bLoad(); renderBuilder(); } };
 $('bDelete').onclick = () => {
   if (!confirm(`Delete ${activeTeam().name}?`)) return;
   TEAMS.splice(ACTIVE, 1);
@@ -118,10 +137,9 @@ function loadSquadText(t) {
   try {
     const s = JSON.parse(t);
     if (!Array.isArray(s)) throw 0;
-    activeTeam().squad = s.filter(x => x && x.mon).slice(0, 4);
-    // re-save through the builder so every row is filled in the game's layout
-    bLoad(); bSave(); renderBuilder();
-    lobbyMsg('Team imported.', true);
+    bModels = s.filter(x => x && x.mon).slice(0, 4).map(squadToModel);
+    tbChanged();
+    lobbyMsg('Team imported. Press SAVE TEAM to keep it.', true);
   } catch { lobbyMsg('That is not a team builder squad file.'); }
 }
 $('btnImport').onclick = () => {
@@ -138,14 +156,15 @@ $('btnPaste').onclick = () => {
 };
 $('bExport').onclick = () => {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(teamOut(), null, 2)], { type: 'application/json' }));
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(builderSquad(), null, 2)], { type: 'application/json' }));
   a.download = (activeTeam().name || 'team').replace(/[^\w -]/g, '') + '.json';
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
 $('btnRandom').onclick = () => {
-  if ((activeTeam().squad || []).length && !confirm(`Replace ${activeTeam().name} with a random team?`)) return;
-  activeTeam().squad = randomTeam(); saveTeams(); renderTeams(); bLoad(); renderBuilder();
+  if (bModels.length && !confirm(`Replace ${activeTeam().name} with a random team? It is only kept if you press SAVE TEAM.`)) return;
+  bModels = randomTeam().map(squadToModel);
+  tbChanged();
 };
 
 // ------------------------------------------------------------------ tabs
@@ -155,13 +174,14 @@ function showTab(t) {
   document.querySelectorAll('.tab').forEach(s => s.classList.toggle('hidden', s.id !== 'tab-' + t));
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
   lobbyMsg('');
-  if (t === 'builder') {
+  if (t === 'builder' && bDirty) renderBuilder();   // keep the unsaved edits
+  else if (t === 'builder') {
     bLoad();
     const sig = list => JSON.stringify(list.map(x => [x.mon, +x.slot, [...(x.moves || [])].filter(Boolean).sort(), [...(x.passives || [])].filter(Boolean).map(p => p.toUpperCase()).sort(),
       STATS.map(k => +((x.stats || {})[k] || {}).growth || 0)]));
     const before = sig(teamOut());
     const after = sig(bModels.filter(m => m.key).map(modelToSquad));
-    if (before !== after) { bSave(); lobbyMsg('This team had picks the game does not allow together (more than one from a level-up row). It has been laid out on the game\'s rows: check its moves and passives.', true); }
+    if (before !== after) { setDirty(true); lobbyMsg('This team had picks the game does not allow together (more than one from a level-up row). It has been laid out on the game\'s rows: check its moves and passives, then press SAVE TEAM.', true); }
     renderBuilder();
   }
   if (t === 'admin') adminSearch();

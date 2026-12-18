@@ -127,17 +127,34 @@ function statsOf(e, m) {
 }
 
 let bModels = [];      // the team being edited, as models (one per filled slot)
+// Edits stay in the builder (bModels) until SAVE TEAM is pressed; bDirty = there are unsaved ones.
+let bDirty = false;
+function setDirty(on) {
+  const flipped = bDirty !== on;
+  bDirty = on;
+  $('bSaveBtn').disabled = !on;
+  $('saveBar').classList.toggle('hidden', !on);
+  $('teamSync').classList.toggle('hidden', on);
+  if (flipped) renderTeams();
+}
+/// the team as it stands in the builder, unsaved edits included
+function builderSquad() { return bModels.filter(m => m.key).sort((a, b) => a.slot - b.slot).map(modelToSquad); }
 function bLoad() {
   const t = activeTeam();
   bModels = (t ? t.squad : []).filter(s => s && s.mon).map(squadToModel);
+  setDirty(false);
 }
 function bSave() {
   const t = activeTeam();
   if (!t) return;
-  t.squad = bModels.filter(m => m.key).sort((a, b) => a.slot - b.slot).map(modelToSquad);
+  t.squad = builderSquad();
   saveTeams();
+  setDirty(false);
   renderTeams();
 }
+/// ask before an action that would drop unsaved edits
+function dropEditsOk() { return !bDirty || confirm(`${activeTeam().name} has unsaved changes. Discard them?`); }
+window.addEventListener('beforeunload', ev => { if (bDirty) { ev.preventDefault(); ev.returnValue = ''; } });
 
 // ------------------------------------------------------------------ UI (the Monsterpatch Squad Builder's layout)
 // Four SLOT cards (slot number = battle position), each with the MoN, SPARKLE, held item, MOVESET,
@@ -329,7 +346,7 @@ function renderBuilder() {
   box.innerHTML = `<div class="tb-grid2">${[1, 2, 3, 4].map(tbSlot).join('')}</div><div class="tb-mz">MATCHUP ZONE</div>${tbMatchups()}`;
   box.scrollTop = keep;
 }
-function tbChanged() { bSave(); renderBuilder(); }
+function tbChanged() { setDirty(true); renderBuilder(); }
 
 document.addEventListener('click', ev => {
   const builder = $('builder');
@@ -373,7 +390,7 @@ document.addEventListener('input', ev => {
     el.closest('.tb-list').querySelectorAll('[data-name]').forEach(o => { o.style.display = !q || o.dataset.name.includes(q) ? '' : 'none'; });
   } else if (el.dataset.tb === 'nick') {
     const m = modelAt(+el.dataset.slot);
-    if (m) { m.nick = el.value.slice(0, 20); bSave(); }
+    if (m) { m.nick = el.value.slice(0, 20); setDirty(true); }
   }
 });
 document.addEventListener('change', ev => {

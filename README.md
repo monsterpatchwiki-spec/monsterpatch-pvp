@@ -9,7 +9,7 @@ Live site: https://monsterpatch-pvp.onrender.com
 - **FRIENDLY** — CREATE ROOM and send the code/link; your friend presses JOIN ROOM. Not rated.
 - **PRACTICE** — play against the sim's AI.
 - **TEAM BUILDER** — build teams right on the page (see "Team rules"). Import/export squad JSON,
-  copy, rename, random team. Logged in, your teams are saved to your account and load on any device;
+  copy, rename, random team. Edits are kept only when you press SAVE TEAM. Logged in, your teams are saved to your account and load on any device;
   as a guest they're kept in this browser and added to your account the first time you log in.
 - **LEADERBOARD** — live top 100, your rank, players online and in the queue.
 - **ACCOUNT** — sign up (username, password, email for password resets), log in, change password.
