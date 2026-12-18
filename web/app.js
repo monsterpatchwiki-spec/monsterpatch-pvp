@@ -145,7 +145,8 @@ $('btnJoin').onclick = async () => {
   catch (e) { lobbyMsg(e.message); }
 };
 $('btnCopy').onclick = () => { navigator.clipboard.writeText($('shareLink').value); $('btnCopy').textContent = 'COPIED'; };
-$('btnLobby').onclick = () => { location.href = location.pathname; };
+// leaving a finished battle: forget the saved session first, or boot would resume straight back into the room
+$('btnLobby').onclick = () => { sessionStorage.removeItem('mppvp_sess'); location.href = location.pathname; };
 $('btnForfeit').onclick = async () => { if (sess && confirm('Forfeit this battle?')) await api('/api/forfeit', { room: sess.room, token: sess.token }).catch(() => { }); };
 $('btnCancel').onclick = () => { pickMove = null; renderActions(); };
 
@@ -188,10 +189,30 @@ const RING = {
 };
 let FX = {};
 const CROP = 240; // empty sky cut from the top of the 1020 px background
+// rows of the 1020 px background shown in the field: CROP from the top, BOTTOM_CUT from the bottom (fitArena)
+let BOTTOM_CUT = 0;
 function pos(m) {
   const [x, y] = RING[m.side === me() ? 'me' : 'foe'][m.slot];
-  return { left: (x / 13.2) + '%', top: ((y - CROP + 6) / (10.2 - CROP / 100)) + '%', zIndex: String(y) };
+  return { left: (x / 13.2) + '%', top: ((y - CROP + 6) / ((1020 - CROP - BOTTOM_CUT) / 100)) + '%', zIndex: String(y) };
 }
+/// fit the battle image to the cards: the cards sit on the green strip (at most its top 307 rows), and any green
+/// left under them is cut off the bottom of the image instead of showing as an empty band
+const HUD_MAX_ROWS = 307;
+function fitArena() {
+  const f = $('field'), hz = document.querySelector('.hudzone');
+  if (!f || !hz || !f.clientWidth) return;
+  const s = f.clientWidth / 1320, h = hz.offsetHeight;
+  const rows = Math.max(0, (h - 4) / s);
+  const cut = rows >= HUD_MAX_ROWS ? 0 : Math.round(HUD_MAX_ROWS - rows);
+  hz.style.marginTop = (rows >= HUD_MAX_ROWS ? -(HUD_MAX_ROWS * s + 4) : -h) + 'px';
+  if (cut === BOTTOM_CUT && f.dataset.fit) return;
+  BOTTOM_CUT = cut; f.dataset.fit = '1';
+  f.style.aspectRatio = `1320 / ${1020 - CROP - cut}`;
+  f.style.backgroundPosition = `0 ${CROP / (CROP + cut) * 100}%`;
+  if (state) state.mons.forEach(m => { const el = monEl(m.i); if (el) Object.assign(el.style, pos(m)); });
+}
+new ResizeObserver(fitArena).observe(document.querySelector('.center') || document.body);
+setTimeout(() => { const hz = document.querySelector('.hudzone'); if (hz) new ResizeObserver(fitArena).observe(hz); }, 0);
 // one native game pixel in screen px (the background is 440 native px wide)
 function unit() { return $('field').clientWidth / 440; }
 // the game's battle sprite sheets (mons/<id>_<n|s>.png): 4 x 3 frames; 0-3 idle, 4 hit flash, 5 hurt, 6-7 attack

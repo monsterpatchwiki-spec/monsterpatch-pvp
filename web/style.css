@@ -73,7 +73,7 @@ main#battle { padding: 8px 16px; max-width: 1500px; margin: 0 auto; }
 @keyframes shake { 0%,100% { translate: 0 } 20% { translate: -6px } 40% { translate: 6px } 60% { translate: -4px } 80% { translate: 3px } }
 @keyframes flash { 0%,100% { opacity: 1 } 25%, 75% { opacity: .25 } }
 .fx { position: absolute; transform: translate(-50%, -50%); background-repeat: no-repeat; image-rendering: pixelated; pointer-events: none; z-index: 2000; }
-.hudzone { z-index: 1000; position: relative; box-sizing: border-box; min-height: calc(23.3cqw - 2px); margin-top: calc(-23.3cqw + 2px); background: #a2ba9c; border: 4px solid var(--white); border-top: 0; border-radius: 0 0 10px 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 2%; padding: 6px 1.5% 8px; }
+.hudzone { z-index: 1000; position: relative; box-sizing: border-box; margin-top: calc(-23.3cqw + 2px); background: #a2ba9c; border: 4px solid var(--white); border-top: 0; border-radius: 0 0 10px 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 2%; padding: 6px 1.5% 8px; }
 .hudside { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto auto; gap: 5px; align-content: start; }
 .hud { background: rgba(234, 223, 193, .96); border: 2px solid var(--black); border-radius: 7px; padding: 3px 6px; font-size: 11px; overflow: hidden; cursor: default; }
 .hud .top { display: flex; align-items: center; gap: 4px; }
