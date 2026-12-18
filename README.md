@@ -1,42 +1,79 @@
-# Monsterpatch PvP (rough version)
+# Monsterpatch PvP
 
-Two players battle in the browser using the balance sim's battle engine (game data v0.827).
-One room = one battle. No accounts or ladder yet.
+Monsterpatch battles in the browser, using the balance sim's battle engine (game data v0.827).
+Live site: https://monsterpatch-pvp.onrender.com
+
+## Tabs
+- **RANKED** — log in, press FIND MATCH and you're paired with someone near your rating (no room code).
+  Elo rating (start 1000, K=32). Each move has a 90-second clock; running out of time loses.
+- **FRIENDLY** — CREATE ROOM and send the code/link; your friend presses JOIN ROOM. Not rated.
+- **PRACTICE** — play against the sim's AI.
+- **TEAM BUILDER** — build teams right on the page (see "Team rules"). Import/export squad JSON,
+  copy, rename, random team. Logged in, your teams are saved to your account and load on any device;
+  as a guest they're kept in this browser and added to your account the first time you log in.
+- **LEADERBOARD** — live top 100, your rank, players online and in the queue.
+- **ACCOUNT** — sign up (username, password, email for password resets), log in, change password.
+- **ADMIN** — only for the admin account (see "Admin").
+
+## Battle rules
+Straight from the sim engine: turn meter order, front/back cover (back MoNs can only be targeted when
+nothing stands in front), cooldowns, passives, items, tokens, shields. Everyone is level 100. Only fully
+evolved MoNs. CHAMPION RING is blocked. Slots: 1/3 back, 2/4 front; 1/2 top row, 3/4 bottom row.
+A random check of 300 battles gave identical results to the sim.
+
+## Team rules (same as the sim)
+- The starting move, plus one pick from each level-up row (move, stat or passive rows).
+- One starting passive: the MoN's own, or one bred passive from the sim's pool (`data/starter_pool.json`).
+  BUSHIDO and BRUISER can only be bred onto front MoNs.
+- Up to 4 equipped moves, all from moves the build learned.
+- Stat growth has to fit the stat rows. The server checks every team when you play.
+
+## Admin
+Set `ADMIN_USERS` to your username. Only an account that already exists when the server starts becomes
+admin (locked to the account, so nobody can take the name later): sign up first, then set the variable
+(saving it restarts the server). Admin tools: search players, see their matches, ban/unban (with reason,
+optional IP ban; bans end their sessions), reset or set rating, void one match or all of a player's
+matches. Every admin action is logged.
+
+## Security
+Argon2id passwords; random session tokens stored hashed; HttpOnly SameSite=Strict cookies (Secure on
+HTTPS); POSTs need the `X-MP` header and a matching Origin; strict security headers and CSP; request size,
+rate and per-IP connection limits; room tokens checked in constant time; the container runs as a
+non-root user.
+
+## Settings (Render → Environment)
+| Variable | What it does |
+|---|---|
+| `DATABASE_URL` | Neon Postgres connection string. Without it, accounts are kept in `data/local_db.json`, which Render wipes on every restart. |
+| `ADMIN_USERS` | Admin username(s), comma separated. |
+| `BREVO_API_KEY`, `MAIL_FROM` | Optional: send password-reset emails through Brevo. |
+| `PORT` | Port (Render sets it). |
+| `MPPVP_DATA` | Game data file (default `data/game_data.json`). |
 
 ## Run it on your PC
 ```
 cargo build --release
 target/release/mppvp        (Windows: target\release\mppvp.exe)
 ```
-Open http://localhost:8080. Port: set `PORT`. Data file: `MPPVP_DATA` (default `data/game_data.json`).
+Open http://localhost:8080.
 
-## How to play
-1. Load a team: IMPORT SQUAD FILE (team builder → EXPORT SQUAD), paste the JSON, or RANDOM TEAM.
-   Set each MoN's position (front/back, left/right).
-2. CREATE ROOM and send the link/code to your opponent, who presses JOIN ROOM. Or PLAY VS AI.
-3. When one of your MoNs is up, click a move; for single-target moves click the glowing target.
-
-Rules come straight from the sim engine: turn meter order, front/back cover (back MoNs can only be
-picked when nothing stands in front), cooldowns, passives, items, tokens. Everyone is level 100.
-Only fully evolved MoNs are in the battle data. CHAMPION RING is blocked.
-
-## Put it online free (Render)
-1. Push this folder to a GitHub repo.
-2. render.com → New → Web Service → pick the repo → Runtime: Docker → Instance type: Free.
-3. Deploy. Render gives you a URL like https://monsterpatch-pvp.onrender.com — share that.
-The free tier sleeps after ~15 minutes idle (first visit then takes ~30-60 s to wake). Rooms live in
-memory, so a restart or sleep ends battles in progress.
+## Deploy (Render)
+Docker web service on the free tier. Push the repo, then in Render use Manual Deploy → Deploy latest
+commit. The free tier sleeps after ~15 minutes idle (the first visit then takes ~30-60 s to wake).
+Battles live in memory, so a restart or sleep ends battles in progress; accounts, ratings and saved
+teams are kept in the database.
 
 ## Files
-- `src/main.rs` — HTTP server, rooms, team import, hidden-information views
-- `src/engine.rs`, `src/data.rs` — copy of the sim engine (look-ahead AI) with PvP stepping added
-  (`pvp_next` / `pvp_act`) and `compile_custom` for team-builder builds
-- `web/` — the client (index.html, app.js, style.css) and sprites from the team builder
+- `src/main.rs` — HTTP server, routes, rooms, ranked queue and clock, team checks, admin API
+- `src/accounts.rs` — accounts, sessions, ratings, matches, bans, saved teams, storage (Neon or local file)
+- `src/engine.rs`, `src/data.rs` — copy of the sim engine with PvP stepping (`pvp_next` / `pvp_act`)
+  and `compile_custom` for team-builder builds
+- `web/` — the client: index.html, app.js (battle), builder.js (team builder), lobby.js (tabs,
+  accounts, queue, leaderboard, admin), style.css, sprites
 
 ## Battle background and attack effects
-- `web/assets/battle_bg.png` — the game's battle background (440x340 at 3x). Your team stands on the
-  left rings, the opponent's on the right; the rings nearer the middle are the front row.
-- `web/fx/<MOVE>.png` — each move's battle-effect frames straight from the game (MoveScriptableObject
-  `sprites`, 6-10 frames per move), with `web/fx/fx.json` (frame count and size). Re-export after a game
-  update: `python tools/export_fx.py web/fx` (needs UnityPy, Pillow and the schema.json /
-  game_data_dump.py in `Downloads/folder 2`).
+- `web/assets/battle_bg.png` — the game's battle background. Your team stands on the left rings, the
+  opponent's on the right; the rings nearer the middle are the front row.
+- `web/fx/<MOVE>.png` — each move's battle-effect frames from the game, with `web/fx/fx.json`.
+  Re-export after a game update: `python tools/export_fx.py web/fx` (needs UnityPy, Pillow and the
+  schema.json / game_data_dump.py in `Downloads/folder 2`).
