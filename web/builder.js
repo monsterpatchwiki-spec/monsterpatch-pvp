@@ -311,7 +311,7 @@ function tbMatchups() {
     def += `<tr><td class="rh">${t}</td>${row}${cell(net, false)}</tr>`;
   }
   def += '</tbody></table>';
-  return `<div class="tb-side"><h3>OFFENSIVE MATCHUPS</h3>${off}</div><div class="tb-side"><h3>DEFENSIVE MATCHUPS</h3>${def}</div>`;
+  return `<div class="tb-side tb-off"><h3>OFFENSIVE MATCHUPS</h3>${off}</div><div class="tb-side tb-def"><h3>DEFENSIVE MATCHUPS</h3>${def}</div>`;
 }
 
 function bProblems() {

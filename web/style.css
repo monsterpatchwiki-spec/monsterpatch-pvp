@@ -249,3 +249,8 @@ table.board td.acts { display: flex; flex-wrap: wrap; gap: 4px; }
 @media (max-width: 800px) { .tb-grid2 { grid-template-columns: 1fr; } }
 #tab-builder { grid-template-columns: minmax(0, 1fr); }
 #tab-builder > * { min-width: 0; }
+/* matchup boxes like the Squad Builder: offense fits its table, defense fills the 1020px column */
+.tb-side.tb-off { width: fit-content; max-width: 100%; }
+.tb-side.tb-off .tb-mx { font-size: 12px; }
+.tb-side.tb-off .tb-mx th, .tb-side.tb-off .tb-mx td { padding: 6px 8px; }
+.tb-side.tb-def .tb-mx { width: 100%; }
