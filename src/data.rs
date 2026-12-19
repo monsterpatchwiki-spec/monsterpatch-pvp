@@ -663,10 +663,7 @@ impl Game {
                     "RES BREAKER" if !mv.phys => mv.hit_extra.push(Eff::Debuff { d: RESBRK, dur: 2, ch: 50 }),
                     "SLUGGER" if mv.target == Tgt::SE => mv.slugger = true,
                     "LIMIT BREAK" if mv.damaging => mv.power += 10,
-                    "KAIJU STANCE" if n.contains("BEAM") || mv.tag == "BEAM" => {
-                        mv.target = Tgt::AE;
-                        mv.dmg_pct -= 25.0;
-                    }
+                    "KAIJU STANCE" if n.contains("BEAM") || mv.tag == "BEAM" => mv.target = Tgt::AE,
                     "SHARP TEETH" if mv.has_tag("BITE") || n.contains("BITE") => mv.dmg_pct += 30.0, // v0.825: +30% damage
                     "DRAGON EYE" if self.houses[mv.house] == "Dragoon" => mv.crit_bonus += 25,
                     "AUTO FLARE" if mv.tag == "FLARE" => mv.trig += 2,

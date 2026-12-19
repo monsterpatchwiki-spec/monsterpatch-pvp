@@ -292,3 +292,11 @@ fn berserker_multiplies() {
     let f = 1.0 + (x.mons[0].maxhp - x.mons[0].hp) as f64 / x.mons[0].maxhp as f64;
     assert!((x.base_damage(0, 1, &a.moves[0], 60) / d0 - f).abs() < 1e-9);
 }
+
+#[test]
+fn kaiju_stance_keeps_full_damage() {
+    let (a, b) = (spec("Gaiazard", &[], &["LUSTER BEAM"]), spec("Gaiazard", &["KAIJU STANCE"], &["LUSTER BEAM"]));
+    assert_eq!(b.moves[0].target, Tgt::AE);
+    let d = |s: &'static Spec| board(s, foe(), 1).base_damage(0, 1, &s.moves[0], 50);
+    assert!((d(b) - d(a)).abs() < 1e-9);
+}
