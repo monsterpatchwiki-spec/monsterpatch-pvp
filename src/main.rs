@@ -41,6 +41,8 @@ struct Room {
     owned: Vec<*mut [Spec]>,
     players: [Option<Player>; 2],
     vsai: bool,
+    /// vs AI: the game's own AI plays instead of the Princess AI (the sim's)
+    game_ai: bool,
     ranked: bool,
     rated: bool,
     /// rating changes once a ranked battle is recorded
@@ -69,7 +71,7 @@ impl Drop for Room {
 }
 impl Room {
     fn new(vsai: bool, ranked: bool) -> Room {
-        Room { battle: None, teams: [None, None], owned: Vec::new(), players: [None, None], vsai, ranked, rated: false,
+        Room { battle: None, teams: [None, None], owned: Vec::new(), players: [None, None], vsai, game_ai: false, ranked, rated: false,
                result: Value::Null, events: Vec::new(), waiting: None, over: None, how: String::new(), deadline: None,
                version: 1, last: Instant::now() }
     }
@@ -398,7 +400,7 @@ fn push_event(events: &mut Vec<[Value; 2]>, b: &mut B, info: Value) {
 
 /// play automatic turns (and the AI's turns in a vs-AI room) until a player must choose or the battle ends
 fn advance(room: &mut Room) {
-    let Room { battle, events, waiting, over, vsai, .. } = room;
+    let Room { battle, events, waiting, over, vsai, game_ai, .. } = room;
     let b = battle.as_mut().unwrap();
     loop {
         match b.pvp_next() {
@@ -411,7 +413,7 @@ fn advance(room: &mut Room) {
             PvpStep::Need(m, avail) => {
                 push_event(events, b, json!({"t": "turn", "actor": m}));
                 if *vsai && b.mons[m].side == 1 {
-                    let (idx, tgt) = b.pvp_ai(m);
+                    let (idx, tgt) = if *game_ai { b.pvp_game_ai(m) } else { b.pvp_ai(m) };
                     let name = b.mons[m].spec.moves[idx].name.clone();
                     b.pvp_act(m, idx, tgt);
                     push_event(events, b, json!({"t": "move", "actor": m, "move": name, "target": tgt}));
@@ -1095,11 +1097,12 @@ fn api_create(req: &Req) -> Resp {
     let code = new_code(&lb);
     let token = accounts::random_hex(16);
     let mut room = Room::new(vsai, false);
+    room.game_ai = req.s("ai") == "game";
     room.players[0] = Some(Player { token: token.clone(), name, uid });
     let t = room.own_team(team);
     room.teams[0] = Some(t);
     if let Some(at) = ai_team {
-        room.players[1] = Some(Player { token: accounts::random_hex(16), name: "AI".into(), uid: None });
+        room.players[1] = Some(Player { token: accounts::random_hex(16), name: if room.game_ai { "Game AI" } else { "Princess AI" }.into(), uid: None });
         let t = room.own_team(at);
         room.teams[1] = Some(t);
         start_battle(&mut room);

@@ -289,8 +289,18 @@ $('btnJoin').onclick = async () => {
   catch (e) { lobbyMsg(e.message); }
 };
 $('btnCopy').onclick = () => { navigator.clipboard.writeText($('shareLink').value); $('btnCopy').textContent = 'COPIED'; };
+// who plays the other side: the Princess AI (the sim's) or the game's own boss AI
+let aiKind = localStorage.getItem('mppvp_ai') === 'game' ? 'game' : 'princess';
+function showAiPick() {
+  for (const b of $('aiPick').children) {
+    b.classList.toggle('on', b.dataset.ai === aiKind);
+    b.setAttribute('aria-pressed', b.dataset.ai === aiKind);
+  }
+}
+for (const b of $('aiPick').children) b.onclick = () => { aiKind = b.dataset.ai; localStorage.setItem('mppvp_ai', aiKind); showAiPick(); };
+showAiPick();
 async function playAI(hard) {
-  try { enterRoom(await api('/api/create', { name: $('pname').value, team: teamOut(), vsai: true, aiTeam: hard ? await simTeam() : randomTeam() })); }
+  try { enterRoom(await api('/api/create', { name: $('pname').value, team: teamOut(), vsai: true, ai: aiKind, aiTeam: hard ? await simTeam() : randomTeam() })); }
   catch (e) { lobbyMsg(e.message); }
 }
 $('btnEasy').onclick = () => playAI(false);

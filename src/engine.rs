@@ -162,15 +162,13 @@ impl<'a> Mon<'a> {
 pub type Decision = (usize, u8, usize, Option<(usize, u8)>);
 
 fn envf(k: &str, d: f64) -> f64 { std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d) }
-pub static SPREAD_CFG: std::sync::LazyLock<(f64, f64, f64, i32)> = std::sync::LazyLock::new(|| (
-    envf("MONSIM_SPREAD_TAX", 0.0), envf("MONSIM_BACK_COVER", 0.0), envf("MONSIM_WARD", 0.0), envf("MONSIM_AEGIS_TURNS", 2.0) as i32));
+pub static SPREAD_CFG: std::sync::LazyLock<(f64, f64, f64)> = std::sync::LazyLock::new(|| (
+    envf("MONSIM_SPREAD_TAX", 0.0), envf("MONSIM_BACK_COVER", 0.0), envf("MONSIM_WARD", 0.0)));
 /// read once (an environment lookup per hit was slow on Windows)
 pub static RANDOM_CURVE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("MONSIM_RANDOM_CURVE").is_ok());
 pub static SPREAD_AE_ONLY: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("MONSIM_SPREAD_AE_ONLY").is_ok());
 pub static SPREAD_CURVE: std::sync::LazyLock<Vec<f64>> = std::sync::LazyLock::new(|| std::env::var("MONSIM_SPREAD_CURVE").ok()
     .map(|v| v.split(',').map(|x| x.trim().parse::<f64>().unwrap() / 100.0).collect()).unwrap_or_default());
-pub static AEGIS_USED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-pub static BLOCKED_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// look-ahead AI (user, Dec 16 2026): off unless MONSIM_LOOK_AI is set, so the normal sim stays bit-identical.
 /// MONSIM_LOOK_SIDE=0/1 turns it on for one side only (head-to-head tests vs the old AI).
 pub static LOOK_AI: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("MONSIM_LOOK_AI").is_ok());
@@ -201,7 +199,6 @@ pub struct Battle<'a, 'g, R: Rng> {
     pub mons: Vec<Mon<'a>>,
     pub sides: [Vec<usize>; 2],
     pub tokens: [[i64; 4]; 2],
-    pub guard: [i32; 2],
     pub turn_count: u32,
     pub winner: i32,
     order: Vec<usize>,
@@ -240,7 +237,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
             }
         }
         let n = mons.len();
-        Battle { g, rng, mons, sides, tokens: [[0; 4]; 2], guard: [0; 2], turn_count: 0, winner: -2, order: Vec::new(), log: None,
+        Battle { g, rng, mons, sides, tokens: [[0; 4]; 2], turn_count: 0, winner: -2, order: Vec::new(), log: None,
                  dang: vec![f64::NAN; n], hard: vec![0.0; n], dang_on: false, look_used: 0, kill_seen: std::cell::Cell::new(false),
                  kill_pri: std::cell::Cell::new((-1.0, -1.0)), now_kill: None, swap_bonus: vec![0.0; n], hit_log: None }
     }
@@ -566,7 +563,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
 
     /// spread-meta test rules: multiplier on damage from this move to t
     fn spread_mult(&self, a: usize, t: usize, mv: &Move) -> f64 {
-        let (tax, cover, ward, _) = *SPREAD_CFG;
+        let (tax, cover, ward) = *SPREAD_CFG;
         let spread = if *SPREAD_AE_ONLY { mv.target == Tgt::AE } else { matches!(mv.target, Tgt::FE | Tgt::BE | Tgt::AE) };
         let mut m = 1.0;
         if mv.target == Tgt::RE && mv.trig > 1 && !SPREAD_CURVE.is_empty() && *RANDOM_CURVE {
@@ -2051,10 +2048,6 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         if foes.is_empty() {
             return (-1.0, None);
         }
-        // AEGIS-aware: spread / random moves do nothing while the foe side is guarded
-        if target != Tgt::SE && self.guard[es] > 0 {
-            return (-1.0, None);
-        }
         let eff = self.hit_effects(a, mv);
         let (best, mut bestv, total_hits);
         if target == Tgt::SE {
@@ -2199,37 +2192,6 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         if mv.bomb { 0.6 * h } else { h + 40.0 }
     }
 
-    /// AEGIS value: the spread damage the 2 most dangerous enemies could deal to us
-    fn score_aegis(&self, m: usize) -> f64 {
-        let side = self.mons[m].side;
-        if self.guard[side] > 0 {
-            return -1.0;
-        }
-        let mut best: Vec<f64> = Vec::new();
-        for e in self.living(1 - side) {
-            let spec = self.mons[e].spec;
-            let mut bv = 0.0f64;
-            for i in self.available(e) {
-                let emv = &spec.moves[i];
-                if emv.cat != 0 || !emv.damaging {
-                    continue;
-                }
-                let emv = self.eff_move(e, emv);
-                let (pw, tr, tg, _) = self.move_power_and_target(e, emv);
-                if tg == Tgt::SE {
-                    continue;
-                }
-                let v = self.score_damage(e, emv, pw, tr, tg).0;
-                if v > bv {
-                    bv = v;
-                }
-            }
-            best.push(bv);
-        }
-        best.sort_by(|x, y| y.partial_cmp(x).unwrap());
-        best.iter().take(2).sum::<f64>() * 0.8
-    }
-
     fn choose(&mut self, m: usize, avail: &[usize]) -> (usize, Option<usize>) {
         let mut best = (avail[0], None);
         let mut bestv = -1e9;
@@ -2337,9 +2299,6 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                         v = -1.0;
                     }
                 }
-            } else if mv.name == "AEGIS" {
-                v = self.score_aegis(m).max(0.0) + self.score_support(m, mv, power, trig, target).0;
-                tgt = None;
             } else {
                 let r = self.score_support(m, mv, power, trig, target);
                 v = r.0;
@@ -2860,8 +2819,6 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     v -= self.faint_cost(f, mv);
                 }
                 v
-            } else if mv.name == "AEGIS" {
-                continue;
             } else {
                 self.score_support(f, mv, pw, tr, tg).0
             };
@@ -3028,9 +2985,6 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         let es = 1 - aside;
         let mut pr: f64 = 1.0;
         if mv.cat == 0 {
-            if tg != Tgt::SE && self.guard[es] > 0 {
-                return 1.0;
-            }
             let ts: Vec<(usize, f64)> = match tg {
                 Tgt::SE => match tgt {
                     Some(t) if self.mons[t].alive => {
@@ -3230,7 +3184,6 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
             }
             let mut slugged = false;
             let mut hit_list: Vec<usize> = Vec::new();
-            let blocked = target != Tgt::SE && self.guard[1 - aside] > 0;
             for _ in 0..trig {
                 let ts: Vec<usize> = if target == Tgt::RE {
                     match self.random_target(a, mv, true) { Some(t) => vec![t], None => vec![] }
@@ -3243,8 +3196,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     break;
                 }
                 for t in ts {
-                    if blocked && self.mons[t].alive { BLOCKED_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
-                    if self.mons[t].alive && !blocked {
+                    if self.mons[t].alive {
                         let hit = self.do_hit(a, t, mv, power);
                         if hit && !hit_list.contains(&t) {
                             hit_list.push(t);
@@ -3290,14 +3242,6 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                 } else {
                     self.faint(a);
                 }
-            }
-            self.metal_piece(a, mv);
-        } else if mv.name == "AEGIS" {
-            AEGIS_USED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            self.guard[aside] = SPREAD_CFG.3;
-            for t in self.living(aside) {
-                let amt = self.support_amount(a, mv, power);
-                self.give_shield(t, amt, Some(a));
             }
             self.metal_piece(a, mv);
         } else {
@@ -3448,11 +3392,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
             }
             let m = if ready.len() == 1 { ready[0] } else { ready[self.rng.below(ready.len())] };
             self.turn_count += 1;
-            let ms = self.mons[m].side;
             self.take_turn(m);
-            if self.guard[1 - ms] > 0 {
-                self.guard[1 - ms] -= 1;
-            }
         }
     }
 
@@ -3514,9 +3454,6 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
             b.end_of_turn_ticks(m);
             b.turn_end_passives(m);
             b.tick_durations(m);
-            if b.guard[1 - ms] > 0 {
-                b.guard[1 - ms] -= 1;
-            }
         };
         if self.mons[m].debuffs[STUN] > 0 {
             auto_end(self);
@@ -3524,9 +3461,6 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         }
         self.turn_start_passives(m);
         if !self.mons[m].alive {
-            if self.guard[1 - ms] > 0 {
-                self.guard[1 - ms] -= 1;
-            }
             return PvpStep::Auto(m, "fainted");
         }
         self.leaf_heal(m);
@@ -3547,6 +3481,162 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
     pub fn pvp_ai(&mut self, m: usize) -> (usize, Option<usize>) {
         let avail = self.available(m);
         self.choose(m, &avail)
+    }
+
+    // ------------------------------------------------------------- the game's own AI (v0.828 ChooseAutoMove)
+    // What bosses, Archwizards, dungeon guardians and the Tower use in the game. Its rules are copied as they
+    // are, including what it ignores: evasion, crits, tokens, damage cuts, its own debuff effects.
+
+    /// does the move remove buffs?
+    fn game_strips(&self, raw: &Move) -> bool {
+        raw.effects.iter().any(|e| matches!(e, Eff::RmBuff { ch, .. } if *ch > 0))
+    }
+    /// the mons of a side in the game's slot order: front row, then back row
+    fn game_row(&self, side: usize, slots: &[u8]) -> Vec<usize> {
+        slots.iter().filter_map(|&s| self.at_slot(side, s)).collect()
+    }
+    /// SINGLE ENEMY: lowest HP, protected mons last (an INVINCIBLE one first if the move strips it)
+    fn game_foe(&self, m: usize, strips: bool) -> Option<usize> {
+        let es = 1 - self.mons[m].side;
+        let front = self.game_row(es, &[2, 4]);
+        let pool = if front.is_empty() { self.game_row(es, &[1, 3]) } else { front };
+        pool.into_iter().min_by_key(|&t| {
+            let x = &self.mons[t];
+            let (inv, bur) = (x.buffs[INVINCIBLE] > 0, x.buffs[BURROW] > 0);
+            if strips && inv && !bur { x.hp - 1_000_000 } else if inv || bur { x.hp + 100_000 } else { x.hp }
+        })
+    }
+    /// SINGLE ALLY: lowest HP%
+    fn game_ally(&self, m: usize) -> Option<usize> {
+        self.game_row(self.mons[m].side, &[2, 4, 1, 3]).into_iter().min_by(|&a, &b| self.mons[a].hpf().total_cmp(&self.mons[b].hpf()))
+    }
+    fn game_foes(&self, m: usize, tgt: Tgt, strips: bool) -> Vec<usize> {
+        let es = 1 - self.mons[m].side;
+        match tgt {
+            Tgt::SE => self.game_foe(m, strips).into_iter().collect(),
+            Tgt::FE => self.game_row(es, &[2, 4]),
+            Tgt::BE => self.game_row(es, &[1, 3]),
+            Tgt::AE | Tgt::RE => self.game_row(es, &[2, 4, 1, 3]),
+            _ => Vec::new(),
+        }
+    }
+    fn game_allies(&self, m: usize, tgt: Tgt) -> Vec<usize> {
+        let side = self.mons[m].side;
+        match tgt {
+            Tgt::S => vec![m],
+            Tgt::FA => self.game_row(side, &[2, 4]),
+            Tgt::BA => self.game_row(side, &[1, 3]),
+            _ => self.game_row(side, &[2, 4, 1, 3]),
+        }
+    }
+    /// all hits' damage on t, before and after the attacker's own multipliers (STAB, +% damage)
+    fn game_damage(&self, m: usize, t: usize, mv: &Move) -> (f64, f64) {
+        let (a, d) = (&self.mons[m], &self.mons[t]);
+        let hits = (mv.trig + (mv.feral && a.hp * 10 <= a.maxhp * 6) as i64).max(1);
+        let def = d.eff(if mv.phys { DEF } else { RES }).round().max(1.0);
+        let base = a.eff(mv.stat).round().max(1.0) * mv.power.max(0) as f64 * 0.015 + 2.0;
+        let pct = mv.dmg_pct + if a.spec.item == it::WAR_PAINT && a.hp * 2 <= a.maxhp { 30.0 } else { 0.0 };
+        let own = (1.0 + pct / 100.0) * if a.spec.houses.contains(&mv.house) { 1.25 } else { 1.0 };
+        (base * 80.0 / (80.0 + def) * self.g.house_mult(mv.house, &d.spec.houses) * hits as f64, own)
+    }
+    fn game_kills(&self, m: usize, mv: &Move, raw: &Move) -> bool {
+        if raw.power <= 0 {
+            return false;
+        }
+        let foes = self.game_foes(m, mv.target, false);
+        let n = foes.iter().filter(|&&t| {
+            let (dmg, own) = self.game_damage(m, t, mv);
+            dmg * own >= (self.mons[t].hp + self.mons[t].shield) as f64
+        }).count();
+        if mv.target == Tgt::RE { n > 0 && n == foes.len() } else { n > 0 }
+    }
+    fn game_score(&self, m: usize, mv: &Move, raw: &Move) -> f64 {
+        let strips = self.game_strips(raw);
+        let foes = self.game_foes(m, mv.target, strips);
+        let (mut sum, mut own) = (0.0, 1.0);
+        for &t in &foes {
+            let x = &self.mons[t];
+            let (dmg, o) = self.game_damage(m, t, mv);
+            own = o;
+            sum += if x.buffs[BURROW] > 0 || x.buffs[INVINCIBLE] > 0 {
+                if strips && x.buffs[BURROW] <= 0 { x.hp as f64 * 0.5 } else { 0.0 }
+            } else {
+                dmg.min((x.hp + x.shield) as f64)
+            };
+        }
+        if mv.target == Tgt::RE && !foes.is_empty() {
+            sum /= foes.len() as f64;
+        }
+        sum * own
+    }
+
+    /// the game AI's pick for a mon whose turn pvp_next returned (vs-AI games)
+    pub fn pvp_game_ai(&mut self, m: usize) -> (usize, Option<usize>) {
+        let avail = self.available(m).to_vec();
+        let idx = self.game_move(m, &avail);
+        let strips = self.game_strips(&self.g.moves[&self.mons[m].spec.moves[idx].name]);
+        let tgt = match self.pvp_target_kind(m, idx) {
+            Tgt::SE => self.game_foe(m, strips),
+            Tgt::SA => self.game_ally(m),
+            _ => None,
+        };
+        (idx, tgt)
+    }
+
+    fn game_move(&mut self, m: usize, avail: &[usize]) -> usize {
+        let g = self.g;
+        let spec = self.mons[m].spec;
+        let mv = |i: usize| &spec.moves[i];
+        let raw = |i: usize| &g.moves[&spec.moves[i].name];
+        let amount = |i: usize| raw(i).power * raw(i).trig.max(1);
+        // the first of the best, like the game's OrderByDescending().First()
+        fn first_best<K: PartialOrd>(v: &[usize], key: impl Fn(usize) -> K) -> Option<usize> {
+            let mut best: Option<(usize, K)> = None;
+            for &i in v {
+                let k = key(i);
+                if best.as_ref().map_or(true, |b| k > b.1) {
+                    best = Some((i, k));
+                }
+            }
+            best.map(|b| b.0)
+        }
+        let of = |c: u8| avail.iter().copied().filter(|&i| raw(i).cat == c).collect::<Vec<_>>();
+
+        // 1. someone at 35% HP or less: the biggest heal
+        let heals = of(1);
+        let low = self.game_allies(m, Tgt::AA).iter().map(|&i| self.mons[i].hpf()).fold(1.0, f64::min);
+        if low <= 0.35 {
+            if let Some(i) = first_best(&heals, amount) {
+                return i;
+            }
+        }
+        // 2. a move that knocks something out: the one with the best damage score
+        let dmg = of(0);
+        let score = |i: usize| self.game_score(m, mv(i), raw(i)) + raw(i).cd as f64 * 0.01;
+        let kills: Vec<usize> = dmg.iter().copied().filter(|&i| self.game_kills(m, mv(i), raw(i))).collect();
+        if let Some(i) = first_best(&kills, score) {
+            return i;
+        }
+        // 3. a team or long-cooldown SHIELD, if an ally it covers has less than 25% of its max HP in SHIELD
+        let team = |i: usize| matches!(raw(i).target, Tgt::FA | Tgt::BA | Tgt::AA);
+        let shields: Vec<usize> = of(2).into_iter().filter(|&i| (team(i) || raw(i).cd >= 3)
+            && self.game_allies(m, raw(i).target).iter().any(|&a| (self.mons[a].shield as f64) < self.mons[a].maxhp as f64 * 0.25)).collect();
+        if let Some(i) = first_best(&shields, |i| (team(i), raw(i).cd, amount(i))) {
+            return i;
+        }
+        // 4. the best damage score
+        if let Some(i) = first_best(&dmg, score) {
+            return i;
+        }
+        // 5. no damage move: a random one among the longest cooldowns, skipping heals nobody needs
+        let mut pool: Vec<usize> = avail.iter().copied().filter(|&i| raw(i).cat != 1
+            || self.game_allies(m, raw(i).target).iter().any(|&a| self.mons[a].hp < self.mons[a].maxhp)).collect();
+        if pool.is_empty() {
+            pool = avail.to_vec();
+        }
+        let cd = pool.iter().map(|&i| raw(i).cd).max().unwrap();
+        pool.retain(|&i| raw(i).cd == cd);
+        pool[self.rng.below(pool.len())]
     }
 
     /// the target kind the move has right now (token consumption can change it)
@@ -3571,7 +3661,6 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
 
     /// play the chosen move for the mon whose turn it is (the rest of take_turn)
     pub fn pvp_act(&mut self, m: usize, idx: usize, tgt: Option<usize>) {
-        let ms = self.mons[m].side;
         self.hit_log = Some(Vec::new());
         let ok = self.resolve(m, idx, tgt);
         if self.hit_log.as_ref().is_some_and(|l| l.len() < 2) {
@@ -3586,9 +3675,6 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
             }
         }
         self.advance_cds(m, if ok { Some(idx) } else { None });
-        if self.guard[1 - ms] > 0 {
-            self.guard[1 - ms] -= 1;
-        }
     }
 
     /// predicted order of the next n turns (shown to players)

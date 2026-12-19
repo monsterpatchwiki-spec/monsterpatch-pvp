@@ -99,7 +99,39 @@ function passiveInfo(n) { const d = DEX && DEX.passives[n]; return `<b>${esc(n)}
 function itemInfo(n) { const d = DEX && DEX.items[n]; return `<b>${esc(n)}</b><br>${esc(d ? d.description : '')}`; }
 function showTip(e, html) { const t = $('tip'); t.innerHTML = html; t.classList.remove('hidden'); t.style.left = Math.min(e.clientX + 14, innerWidth - 340) + 'px'; t.style.top = (e.clientY + 14) + 'px'; }
 function hideTip() { $('tip').classList.add('hidden'); }
-document.addEventListener('mousemove', e => { const el = e.target.closest('[data-tip]'); if (el) showTip(e, el.dataset.tip); else hideTip(); });
+// touch screens have no hover: tap something to read it (tap again or elsewhere to close). Things a tap already does
+// something with (moves, targets, buttons) are read by holding them instead.
+let touchAt = -1e9, holdTimer = null, held = false, downAt = null, tipFor = null, tipWas = null;
+function tipBeside(el) {
+  const t = $('tip'), r = el.getBoundingClientRect();
+  t.innerHTML = el.dataset.tip; t.classList.remove('hidden'); t.style.left = t.style.top = '0px';
+  const x = r.left + r.width / 2 - t.offsetWidth / 2, above = r.top - t.offsetHeight - 8;
+  t.style.left = Math.max(8, Math.min(x, document.documentElement.clientWidth - t.offsetWidth - 8)) + 'px';
+  t.style.top = Math.max(8, above >= 8 ? above : Math.min(r.bottom + 8, innerHeight - t.offsetHeight - 8)) + 'px';
+  tipFor = el;
+}
+document.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse') return;
+  touchAt = performance.now(); held = false; downAt = [e.clientX, e.clientY];
+  clearTimeout(holdTimer);
+  tipWas = $('tip').classList.contains('hidden') ? null : tipFor;
+  hideTip();
+  const el = e.target.closest('[data-tip]');
+  if (el) holdTimer = setTimeout(() => {
+    held = true; touchAt = performance.now(); tipBeside(el);
+    const b = el.querySelector('.mv'); if (b && b.onmouseenter) b.onmouseenter();   // the house badges of a held move
+  }, 380);
+}, true);
+document.addEventListener('pointermove', e => { if (holdTimer && downAt && e.pointerType !== 'mouse' && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 10) clearTimeout(holdTimer); }, true);
+for (const n of ['pointerup', 'pointercancel']) document.addEventListener(n, e => { if (e.pointerType !== 'mouse') { touchAt = performance.now(); clearTimeout(holdTimer); } }, true);
+document.addEventListener('contextmenu', e => { if (performance.now() - touchAt < 3000 && e.target.closest('[data-tip]')) e.preventDefault(); });
+document.addEventListener('click', e => {
+  if (performance.now() - touchAt > 1200) return;
+  if (held) { held = false; e.preventDefault(); e.stopPropagation(); return; }   // the finger lifting after a hold
+  const el = e.target.closest('[data-tip]');
+  if (el && el !== tipWas && !e.target.closest('.mv, .targetable, button, a, select, input')) tipBeside(el);
+}, true);
+document.addEventListener('mousemove', e => { if (performance.now() - touchAt < 1200) return; const el = e.target.closest('[data-tip]'); if (el) showTip(e, el.dataset.tip); else hideTip(); });
 
 function enterRoom(r) {
   sess = { room: r.room, token: r.token, side: r.side };
@@ -131,6 +163,7 @@ const me = () => sess.side;
 function showBattle() {
   $('lobby').classList.add('hidden');
   $('battle').classList.remove('hidden');
+  scrollTo(0, 0);
   $('nameMe').textContent = players[me()] || 'You';
   $('nameFoe').textContent = players[1 - me()] || 'Opponent';
 }
@@ -138,37 +171,45 @@ function showBattle() {
 // Your team stands on the left rings, the opponent's on the right; front = the rings nearer the middle.
 // lane A (slots 1/2) is the upper row of rings, lane B (slots 3/4) the lower row.
 const RING = {
-  me:  { 2: [570, 518], 1: [420, 518], 4: [510, 568], 3: [360, 568] },
-  foe: { 2: [750, 518], 1: [900, 518], 4: [810, 568], 3: [960, 568] },
+  me:  { 2: [570, 506], 1: [420, 506], 4: [510, 587], 3: [360, 587] },
+  foe: { 2: [750, 506], 1: [900, 506], 4: [810, 587], 3: [960, 587] },
 };
 let FX = {};
 const CROP = 240; // empty sky cut from the top of the 1020 px background
+// phones show only the middle of the image (the rings), so the MoNs are bigger: [first column, columns shown]
+const PHONE = matchMedia('(max-width: 700px), (max-height: 500px) and (orientation: landscape)');
+const view = () => PHONE.matches ? [270, 780] : [0, 1320];
 // rows of the 1020 px background shown in the field: CROP from the top, BOTTOM_CUT from the bottom (fitArena)
 let BOTTOM_CUT = 0;
 function pos(m) {
-  const [x, y] = RING[m.side === me() ? 'me' : 'foe'][m.slot];
-  return { left: (x / 13.2) + '%', top: ((y - CROP + 6) / ((1020 - CROP - BOTTOM_CUT) / 100)) + '%', zIndex: String(y) };
+  const [x, y] = RING[m.side === me() ? 'me' : 'foe'][m.slot], [x0, w] = view();
+  return { left: ((x - x0) / w * 100) + '%', top: ((y - CROP + 6) / ((1020 - CROP - BOTTOM_CUT) / 100)) + '%', zIndex: String(y) };
 }
 /// fit the battle image to the cards: the cards sit on the green strip (at most its top 307 rows), and any green
 /// left under them is cut off the bottom of the image instead of showing as an empty band
 const HUD_MAX_ROWS = 307;
+let fitKey = '';
 function fitArena() {
   const f = $('field'), hz = document.querySelector('.hudzone');
   if (!f || !hz || !f.clientWidth) return;
-  const s = f.clientWidth / 1320, h = hz.offsetHeight;
+  const [x0, w] = view(), s = f.clientWidth / w, h = hz.offsetHeight;
   const rows = Math.max(0, (h - 4) / s);
   const cut = rows >= HUD_MAX_ROWS ? 0 : Math.round(HUD_MAX_ROWS - rows);
   hz.style.marginTop = (rows >= HUD_MAX_ROWS ? -(HUD_MAX_ROWS * s + 4) : -h) + 'px';
-  if (cut === BOTTOM_CUT && f.dataset.fit) return;
-  BOTTOM_CUT = cut; f.dataset.fit = '1';
-  f.style.aspectRatio = `1320 / ${1020 - CROP - cut}`;
-  f.style.backgroundPosition = `0 ${CROP / (CROP + cut) * 100}%`;
+  const key = [f.clientWidth, w, cut].join();
+  if (key === fitKey) return;
+  fitKey = key; BOTTOM_CUT = cut;
+  f.style.aspectRatio = `${w} / ${1020 - CROP - cut}`;
+  f.style.backgroundSize = `${1320 * s}px auto`;
+  f.style.backgroundPosition = `${-x0 * s}px ${-CROP * s}px`;
+  f.style.setProperty('--u', unit() + 'px');
+  f.querySelectorAll('.sprite').forEach(sizeSprite);
   if (state) state.mons.forEach(m => { const el = monEl(m.i); if (el) Object.assign(el.style, pos(m)); });
 }
 new ResizeObserver(fitArena).observe(document.querySelector('.center') || document.body);
 setTimeout(() => { const hz = document.querySelector('.hudzone'); if (hz) new ResizeObserver(fitArena).observe(hz); }, 0);
-// one native game pixel in screen px (the background is 440 native px wide)
-function unit() { return $('field').clientWidth / 440; }
+// one native game pixel in screen px (the whole background is 440 native px wide)
+function unit() { return $('field').clientWidth * 3 / view()[1]; }
 // the game's battle sprite sheets (mons/<id>_<n|s>.png): 4 x 3 frames; 0-3 idle, 4 hit flash, 5 hurt, 6-7 attack
 let MONS = {};
 function sheetOf(m) {
@@ -246,12 +287,17 @@ function renderMon(m) {
   const p = Math.max(0, m.pct);
   for (const hp of [el.querySelector('.hp'), hud.querySelector('.hp')]) { hp.style.transform = `scaleX(${p / 100})`; hp.style.backgroundColor = hpColor(p); }
   for (const sh of [el.querySelector('.sh'), hud.querySelector('.sh')]) sh.style.transform = `scaleX(${Math.min(100, m.shieldPct) / 100})`;
-  hud.querySelector('.hptext').textContent = (mine ? `${m.hp}/${m.maxhp}` : `${m.pct}%`) + (m.shieldPct > 0 ? (mine ? ` +${m.shield}` : ` +${m.shieldPct}%`) : '');
+  // phone cards are narrow: with a shield up, short numbers (your max HP and the decimals are in the tap info)
+  if (PHONE.matches && m.shieldPct > 0) hud.querySelector('.hptext').textContent = mine ? `${m.hp} +${m.shield}` : `${Math.round(m.pct)}% +${Math.round(m.shieldPct)}%`;
+  else hud.querySelector('.hptext').textContent = (mine ? `${m.hp}/${m.maxhp}` : `${m.pct}%`) + (m.shieldPct > 0 ? (mine ? ` +${m.shield}` : ` +${m.shieldPct}%`) : '');
   hud.querySelector('.meter div').style.transform = `scaleX(${Math.min(100, m.meter) / 100})`;
   hud.querySelector('.status').innerHTML = m.buffs.map(([n, d]) => statusIcon(n, d, true)).join('') + m.debuffs.map(([n, d]) => statusIcon(n, d, false)).join('');
   const tip = [`<b>${esc(m.key)}</b> (${SLOT_NAME[m.slot]})`, m.houses.join(' / ')];
+  tip.push(`HP: ${mine ? `${m.hp}/${m.maxhp}` : `${m.pct}%`}${m.shieldPct > 0 ? ` · Shield: ${mine ? m.shield : `${m.shieldPct}%`}` : ''}`);
   if (m.stats) tip.push(STATS.map((s, k) => `${s} ${m.stats[k]}`).join(' · '));
   if (m.moves.length) tip.push('Moves: ' + m.moves.map(x => esc(x.name) + (x.cd > 0 ? ` (cd ${x.cd})` : '')).join(', '));
+  const st = [...m.buffs, ...m.debuffs].map(([n, d]) => `${esc(n)} ${d}`);
+  if (st.length) tip.push('Statuses: ' + st.join(', '));
   if (m.passives.length) tip.push('Passives: ' + m.passives.map(esc).join(', '));
   if (m.item) tip.push('Item: ' + esc(m.item));
   if (!mine) tip.push('<i>Only what has been revealed is shown.</i>');
@@ -437,7 +483,7 @@ function renderOrder() {
   const o = $('order');
   if (!need || !need.order || !state) { o.innerHTML = need ? '' : '<span class="note">—</span>'; return; }
   const list = [need.actor, ...need.order].slice(0, 8);
-  o.innerHTML = list.map((i, k) => { const m = state.mons[i]; return `<div class="${m.side === me() ? 'me' : 'foe'}">${k === 0 ? '▶' : k + '.'} <img src="${m.sprite}"> ${esc(m.name)}</div>`; }).join('');
+  o.innerHTML = list.map((i, k) => { const m = state.mons[i]; return `<div class="${m.side === me() ? 'me' : 'foe'}"><span class="ok">${k === 0 ? '▶' : k + '.'}</span> <img src="${m.sprite}" alt=""> <span class="onm">${esc(m.name)}</span></div>`; }).join('');
 }
 
 function renderActions() {
@@ -463,7 +509,7 @@ function renderActions() {
     // the game's move button (ui/moveButton*.png, 120x20) with its house tab (ui/moveShade.png slice)
     const k = m.ok ? (SHADE[d.house] ?? 10) : 9, col = k % 3, row = Math.floor(k / 3);
     const sel = pickMove && pickMove.idx === m.idx;
-    return `<div class="mvwrap"><button class="mv ${sel ? 'sel' : ''}" data-idx="${m.idx}" ${m.ok ? '' : 'disabled'} data-tip="${esc(moveInfo(m.name))}">
+    return `<div class="mvwrap" data-tip="${esc(moveInfo(m.name))}"><button class="mv ${sel ? 'sel' : ''}" data-idx="${m.idx}" ${m.ok ? '' : 'disabled'}>
       <span class="shade" style="background-position:${col * 50}% ${row * 100 / 3}%"></span>
       <span class="nm">${esc(m.name)}</span>
       ${m.ok ? '' : `<span class="cdn"><i></i>${m.cd}</span>`}

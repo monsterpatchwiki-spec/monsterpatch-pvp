@@ -26,6 +26,13 @@ input.code { width: 130px; text-transform: uppercase; letter-spacing: 4px; font-
 .btn.danger { background: var(--red); color: var(--white); }
 .btn.big { font-size: 16px; padding: 10px 18px; }
 .btn:disabled { opacity: .45; cursor: default; }
+.aipick { display: flex; gap: 10px; margin: 8px 0 14px; }
+.aipick .btn { flex: 1 1 0; min-width: 0; max-width: 260px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; text-align: left; background: var(--panel); padding: 10px 12px; }
+.aipick .btn b { font-size: 15px; }
+.aipick .btn span { font-size: 12px; font-weight: normal; }
+.aipick .btn.go { background: #b9d3a9; }
+.aipick .btn.go.hard { background: var(--red); color: var(--white); }
+.aipick .btn.on { background: var(--yellow); outline: 3px solid var(--black); }
 
 /* team view */
 .teamview { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
@@ -52,13 +59,13 @@ main#battle { padding: 8px 16px; max-width: 1500px; margin: 0 auto; }
 .log .end { color: var(--red); font-weight: bold; font-size: 14px; }
 
 .field { position: relative; width: 100%; aspect-ratio: 1320 / 780; border-radius: 10px; border: 4px solid var(--white); overflow: hidden;
-  background: url("assets/battle_bg.png") 0 100% / 100% auto no-repeat; image-rendering: pixelated; }
+  background: url("assets/battle_bg.png?v=4") 0 100% / 100% auto no-repeat; image-rendering: pixelated; }
 .mon { position: absolute; transform: translate(-50%, -100%); transition: left .5s ease, top .5s ease, opacity .5s, filter .5s; display: flex; flex-direction: column; align-items: center; cursor: default; }
 .mon .sprite { display: block; image-rendering: pixelated; background-size: 400% 300%; background-repeat: no-repeat; }
 .mon.foe .sprite { transform: scaleX(-1); }
-/* BURROW: the MoN sits low behind the game's dirt mound */
-.mon.burrowed .sprite { clip-path: inset(0 0 30% 0); translate: 0 30%; }
-.mon.burrowed::after { content: ''; position: absolute; left: 50%; bottom: -6%; width: 120%; aspect-ratio: 2; translate: -50% 0; background: url(status/burrowFront.png) center / 100% 100% no-repeat; image-rendering: pixelated; pointer-events: none; }
+/* BURROW: the MoN is underground, only the game's dirt mound shows on its ring (40 x 20 game px; --u = one game px, set by fitArena) */
+.mon.burrowed .sprite { visibility: hidden; }
+.mon.burrowed::after { content: ''; position: absolute; left: 50%; bottom: calc(-7 * var(--u, 2px)); width: calc(40 * var(--u, 2px)); aspect-ratio: 2; translate: -50% 0; background: url(status/burrow.png) center / 100% 100% no-repeat; image-rendering: pixelated; pointer-events: none; }
 .mon .mini { position: relative; width: 34px; height: 5px; background: #4a3b36; border: 1px solid var(--black); border-radius: 3px; overflow: hidden; margin-bottom: 3px; }
 .mon .mini .hp { position: absolute; left: 0; top: 0; height: 100%; width: 100%; transform-origin: 0 50%; transition: transform .4s ease-out, background-color .4s; will-change: transform; }
 .mon.fainted, .hud.fainted { opacity: .28; filter: grayscale(1); }
@@ -133,7 +140,6 @@ main#battle { padding: 8px 16px; max-width: 1500px; margin: 0 auto; }
 .mv:disabled { background-image: url(ui/moveButtonOff.png); cursor: default; }
 .mv:disabled .nm { opacity: .55; }
 .tip { position: fixed; z-index: 9999; max-width: 320px; background: var(--black); color: var(--white); border: 2px solid var(--yellow); border-radius: 8px; padding: 8px 10px; font-size: 12px; pointer-events: none; }
-@media (max-width: 1000px) { .arena-wrap { grid-template-columns: 1fr; } .log { height: 200px; } main#lobby { grid-template-columns: 1fr; } .moves { grid-template-columns: repeat(2, 1fr); } }
 
 /* house effectiveness badge over a mon the hovered / picked move would hit */
 .mult { position: absolute; left: 50%; bottom: 100%; margin-bottom: 4px; background: url(ui/houseEffectivePercents.png) no-repeat; image-rendering: pixelated; pointer-events: none; z-index: 5; animation: multBob .9s ease-in-out infinite; }
@@ -286,3 +292,94 @@ table.board td.acts { display: flex; flex-wrap: wrap; gap: 4px; }
 .tcard .tstats small { color: #3f7d2c; font-weight: bold; margin-left: 1px; }
 .tcard .tstats i { font-style: normal; color: var(--red); font-size: 9px; margin-left: 1px; }
 .savebar { grid-column: 1 / -1; position: sticky; bottom: 10px; z-index: 50; justify-self: center; display: flex; gap: 12px; align-items: center; padding: 8px 14px; background: var(--white); border: 3px solid var(--black); outline: 2px solid var(--yellow); border-radius: 10px; }
+
+/* ---- tablets and phones ---- */
+.mv:disabled { pointer-events: none; }   /* the box around it shows the move's info */
+.tip { max-width: min(320px, calc(100vw - 16px)); }
+.touchonly { display: none; }
+@media (pointer: coarse) { .touchonly { display: inline; flex: 1; } .mv, .mvwrap, .hud, .mon, .order, .si, .tk { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; } .mv, .hud, .mon, .btn { touch-action: manipulation; } }
+/* battle in one column: turn order strip, battle, moves, tokens, log */
+@media (max-width: 1000px), (max-height: 500px) and (orientation: landscape) {
+  .arena-wrap { display: flex; flex-direction: column; gap: 10px; }
+  .sidebar-left { display: contents; }
+  .sidebar-left > .sidebox { order: 3; }
+  .sidebar-left > .sidebox:nth-child(2) { order: 1; padding: 4px 6px; }
+  .sidebar-left > .sidebox:nth-child(2) h3 { display: none; }
+  .center { order: 2; }
+  .sidebar-right { order: 4; }
+  .order { flex-direction: row; gap: 3px; min-height: 30px; align-items: center; }
+  .order div { flex: 1; min-width: 0; justify-content: center; gap: 2px; padding: 1px 2px; }
+  .order .onm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .log { height: 200px; }
+  .moves { grid-template-columns: repeat(2, minmax(0, 1fr)); min-height: 104px; align-content: start; }
+}
+@media (max-width: 700px), (max-height: 500px) and (orientation: landscape) {
+  header { padding: 8px 12px; gap: 8px; }
+  h1 { font-size: 19px; letter-spacing: 2px; }
+  #tabs { gap: 5px; }
+  #tabs button { font-size: 12px; padding: 7px 8px; }
+  main#lobby { padding: 10px; }
+  .tab { gap: 14px; }
+  .tab > .col { gap: 14px; }
+  .panel { padding: 12px; }
+  .panel.wide { overflow-x: auto; }
+  .teamview { grid-template-columns: minmax(0, 1fr); }
+  .tcard { grid-template-columns: 60px minmax(0, 1fr); }
+  .tcard img { width: 60px; height: 60px; }
+  .tcard .hchip img { width: 14px; height: 14px; }
+  .btn.small { font-size: 12px; padding: 7px 10px; }
+  input, textarea, select { font-size: 16px; }   /* smaller text makes iPhones zoom in when you tap the box */
+  #shareLink { min-width: 0; width: 100%; flex: 1 1 100%; }
+  .form { max-width: none; }
+  /* battle: the title and tabs step aside so the fight and the moves fit on one screen */
+  body:has(#battle:not(.hidden)) #tabs, body:has(#battle:not(.hidden)) #acct { display: none; }
+  body:has(#battle:not(.hidden)) header { padding: 5px 10px; border-bottom-width: 2px; flex-wrap: nowrap; }
+  body:has(#battle:not(.hidden)) h1 { font-size: 14px; letter-spacing: 1px; }
+  body:has(#battle:not(.hidden)) #roomTag { font-size: 12px; }
+  main#battle { padding: 6px; }
+  .arena-wrap { gap: 7px; }
+  .order .onm { display: none; }
+  .order .ok { font-size: 10px; }
+  .hudzone { padding: 5px 4px 6px; gap: 6px; }
+  .hudside { gap: 4px; }
+  .hud { padding: 2px 4px; border-radius: 5px; min-width: 0; }
+  .hud .top { flex-wrap: wrap; gap: 0 3px; }
+  .hud .top .nm { order: -1; flex: 1 0 100%; width: 100%; font-size: 11px; }
+  .hud .houses { display: inline-flex; }
+  .hud .houses img { width: 12px; height: 12px; }
+  .hud .hptext { font-size: 9px; margin-left: auto; letter-spacing: -.5px; }
+  .hud .status { zoom: .78; gap: 2px; max-height: 42px; }
+  .float { font-size: 18px; }
+  .float.st { font-size: 13px; }
+  .banner { font-size: 14px; padding: 6px 12px; white-space: normal; width: max-content; max-width: 92%; text-align: center; }
+  .actions { margin-top: 7px; padding: 8px; }
+  .actions .row { margin: 8px 0 0; }
+  .act-title { font-size: 13px; margin-bottom: 6px; }
+  .moves { gap: 8px 6px; }
+  .mvwrap small { font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mv::after { content: ''; position: absolute; inset: -4px 0 -19px; }   /* the line under a move taps it too */
+  .mv .nm { font-size: clamp(10px, 7.6cqw, 15px); letter-spacing: 0; }
+  .countdown b { font-size: 34px; }
+  /* team builder */
+  .tb-grid2 { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .tb-slot { padding: 18px 10px 10px; }
+  .tb-box { padding: 16px 7px 8px; }
+  .tb-grid { gap: 8px 7px; }
+  .tb-pick { height: 40px; padding: 0 5px; gap: 4px; font-size: 12px; letter-spacing: -.3px; }
+  .tb-list { top: 40px; }
+  .tb-opt { padding: 8px 5px; font-size: 13px; }
+  .tb-slot input, .tb-slot select { font-size: 16px; }
+  .tb-stat select { width: 54px !important; height: 30px; }
+  .tb-side { padding: 10px; }
+  .tb-mx { font-size: 12px; }
+  .tb-mx th, .tb-mx td { padding: 6px; }
+  .savebar { gap: 8px; padding: 6px 10px; font-size: 13px; width: 100%; justify-content: space-between; }
+}
+/* phone held sideways: the battle on the left, the moves on the right */
+@media (max-height: 500px) and (orientation: landscape) {
+  .center { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1fr); column-gap: 8px; align-items: start; }
+  body:has(#battle:not(.hidden)) header { display: none; }
+  .center > .field { grid-area: 1 / 1; }
+  .center > .hudzone { grid-area: 2 / 1; }
+  .center > .actions { grid-area: 1 / 2 / span 2; margin-top: 0; }
+}

@@ -1,4 +1,4 @@
-//! v0.828 rules, checked one by one on hand-made boards (`cargo test`). Same file in the sim and the PvP server.
+//! v0.828 rules, checked one by one on hand-made boards (`cargo test`). Same file in the sim, except the game AI tests at the end (PvP only).
 use super::*;
 use crate::rng::PyRandom;
 
@@ -299,4 +299,52 @@ fn kaiju_stance_keeps_full_damage() {
     assert_eq!(b.moves[0].target, Tgt::AE);
     let d = |s: &'static Spec| board(s, foe(), 1).base_damage(0, 1, &s.moves[0], 50);
     assert!((d(b) - d(a)).abs() < 1e-9);
+}
+
+// ---- the game's own AI
+fn ai_board(a: &'static Spec, ally: &'static Spec, b: &'static Spec) -> B {
+    let mut x = Battle::new(game(), &[(b, 2), (b, 4), (b, 1)], &[(a, 2), (ally, 4)], PyRandom::new(5));
+    for m in x.mons.iter_mut() { m.meter = 50.0; }
+    x
+}
+#[test]
+fn game_ai_follows_its_order() {
+    let a = spec(FOE, &[], &["BONK"]);
+    let cat = |n: &str| game().moves[n].cat;
+    assert_eq!((cat("BONK"), cat("HEAL DANCE")), (0, 1));
+    // healthy team, no kill, no big shield: damage, on the front foe with the least HP
+    let mut x = ai_board(spec(FOE, &[], &["BONK", "HEAL DANCE"]), a, foe());
+    x.mons[1].hp -= 5;
+    x.mons[2].hp = 1; // back row: covered
+    assert_eq!(x.pvp_game_ai(3), (0, Some(1)));
+    // an ally at 35%: heal first, even with a kill there
+    x.mons[1].hp = 1;
+    x.mons[4].hp = x.mons[4].maxhp * 35 / 100;
+    assert_eq!(x.pvp_game_ai(3).0, 1);
+    // above 35%: the kill
+    x.mons[4].hp = x.mons[4].maxhp / 2;
+    assert_eq!(x.pvp_game_ai(3), (0, Some(1)));
+    // a protected foe is picked last
+    x.mons[1].buffs[INVINCIBLE] = 2;
+    assert_eq!(x.pvp_game_ai(3), (0, Some(0)));
+    x.mons[0].alive = false;
+    x.mons[0].hp = 0;
+    assert_eq!(x.pvp_game_ai(3), (0, Some(1)));
+    // no front row left: the back row
+    x.mons[1].alive = false;
+    assert_eq!(x.pvp_game_ai(3), (0, Some(2)));
+}
+#[test]
+fn game_ai_big_shield_and_buff_strip() {
+    let big = game().moves.values().filter(|m| m.cat == 2 && m.target == Tgt::AA && m.consume.is_none()).map(|m| m.name.clone()).min().expect("a team shield");
+    let a = spec(FOE, &[], &["BONK", &big]);
+    let mut x = ai_board(a, foe(), foe());
+    assert_eq!(x.pvp_game_ai(3).0, 1, "{big}");
+    for i in [3, 4] { x.mons[i].shield = x.mons[i].maxhp / 2; }
+    assert_eq!(x.pvp_game_ai(3).0, 0);
+    // a buff-stripping move goes for the INVINCIBLE foe
+    let s = game().moves.values().filter(|m| m.cat == 0 && m.target == Tgt::SE && m.consume.is_none() && m.effects.iter().any(|e| matches!(e, Eff::RmBuff { .. }))).map(|m| m.name.clone()).min().unwrap();
+    let mut x = ai_board(spec(FOE, &[], &[&s]), foe(), foe());
+    x.mons[1].buffs[INVINCIBLE] = 2;
+    assert_eq!(x.pvp_game_ai(3), (0, Some(1)), "{s}");
 }
