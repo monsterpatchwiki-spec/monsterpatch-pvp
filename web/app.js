@@ -199,14 +199,14 @@ let tick = 0, lastTick = 0;
     setFrame(sp, sp.parentElement.classList.contains('fainted') ? 5 : (Math.floor(tick / 3) + k) % 4); // 0.3 s per idle frame (the game's DexIdleFrameTime)
   });
 })(0);
-const BUFF_ORDER = ['REGEN', 'ATK UP', 'MAG UP', 'DEF UP', 'RES UP', 'HASTE', 'EVADE', 'INVINCIBLE', 'HEXPROOF'];
+const BUFF_ORDER = ['REGEN', 'ATK UP', 'MAG UP', 'DEF UP', 'RES UP', 'HASTE', 'EVADE', 'INVINCIBLE', 'HEXPROOF', 'BURROW'];
 const DEBUFF_ORDER = ['POISON', 'BURN', 'ATK BREAK', 'MAG BREAK', 'DEF BREAK', 'RES BREAK', 'SLOW', 'STUN', 'SILENCE', 'NOHEAL', 'BLIND'];
 const TOKEN_ORDER = ['SUNLIGHT', 'LEAF', 'DARKNESS', 'SHELL'];
 const ICON = 18 / 14;
 function statusIcon(name, turns, buff) {
   let k = (buff ? BUFF_ORDER : DEBUFF_ORDER).indexOf(name), col, row;
   if (k < 0) return `<span class="si-txt">${esc(name)} ${turns}</span>`;
-  if (buff) { col = k + 1; row = 0; } else if (k < 9) { col = k + 1; row = 2; } else { col = k - 9; row = 3; }
+  if (buff) { col = (k + 1) % 10; row = k < 9 ? 0 : 1; } else if (k < 9) { col = k + 1; row = 2; } else { col = k - 9; row = 3; }
   return `<span class="si" data-tip="${esc(name)}: ${turns} turn${turns === 1 ? '' : 's'}"><i style="background-position:${-col * 14 * ICON}px ${-row * 14 * ICON}px"></i><b>${turns}</b></span>`;
 }
 function tokenIcon(name, n) {
@@ -241,6 +241,7 @@ function renderMon(m) {
   // HUD order follows the rings: front row first, then back row
   hud.style.order = String((mine ? { 1: 0, 2: 1, 3: 2, 4: 3 } : { 2: 0, 1: 1, 4: 2, 3: 3 })[m.slot]);
   for (const x of [el, hud]) x.classList.toggle('fainted', !m.alive);
+  el.classList.toggle('burrowed', m.alive && m.buffs.some(([n]) => n === 'BURROW'));
   hud.querySelector('.nm').textContent = m.name;
   const p = Math.max(0, m.pct);
   for (const hp of [el.querySelector('.hp'), hud.querySelector('.hp')]) { hp.style.transform = `scaleX(${p / 100})`; hp.style.backgroundColor = hpColor(p); }

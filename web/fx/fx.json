@@ -39,6 +39,14 @@
   "special": "None",
   "w": 43
  },
+ "BELLY FLOP": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 34,
+  "special": "None",
+  "w": 48
+ },
  "BERSERK": {
   "audio": null,
   "delayed": false,
@@ -62,6 +70,14 @@
   "h": 40,
   "special": "None",
   "w": 57
+ },
+ "BLACK STORM": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 44,
+  "special": "None",
+  "w": 49
  },
  "BLAZE BLAST": {
   "audio": null,
@@ -255,6 +271,14 @@
   "special": "None",
   "w": 22
  },
+ "DISARM": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 24,
+  "special": "None",
+  "w": 26
+ },
  "DOOMSDAY": {
   "audio": null,
   "delayed": false,
@@ -311,6 +335,14 @@
   "special": "None",
   "w": 33
  },
+ "ERUPTION": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 54,
+  "special": "None",
+  "w": 57
+ },
  "EXPLODE": {
   "audio": null,
   "delayed": false,
@@ -318,6 +350,14 @@
   "h": 54,
   "special": "None",
   "w": 57
+ },
+ "EXPUNGE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 40,
+  "special": "None",
+  "w": 61
  },
  "FAERIE FIRE": {
   "audio": null,
@@ -495,6 +535,14 @@
   "special": "None",
   "w": 36
  },
+ "HEATWAVE": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 54,
+  "special": "None",
+  "w": 57
+ },
  "HEX": {
   "audio": null,
   "delayed": false,
@@ -647,6 +695,14 @@
   "special": "None",
   "w": 49
  },
+ "METAL MAGIC": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 48,
+  "special": "None",
+  "w": 71
+ },
  "METEOR": {
   "audio": null,
   "delayed": false,
@@ -655,6 +711,14 @@
   "special": "None",
   "w": 50
  },
+ "MIRROR BURST": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 48,
+  "special": "None",
+  "w": 71
+ },
  "MURK": {
   "audio": null,
   "delayed": false,
@@ -662,6 +726,14 @@
   "h": 72,
   "special": "None",
   "w": 72
+ },
+ "NECTAR DRAIN": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 28,
+  "special": "None",
+  "w": 30
  },
  "NEEDLE LANCE": {
   "audio": null,
@@ -687,6 +759,14 @@
   "special": "RemoveAllBuffs",
   "w": 61
  },
+ "NULLIFY": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 39,
+  "special": "None",
+  "w": 41
+ },
  "OBLIVION": {
   "audio": null,
   "delayed": false,
@@ -702,6 +782,14 @@
   "h": 28,
   "special": "None",
   "w": 30
+ },
+ "PETRIFY": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 36,
+  "special": "None",
+  "w": 47
  },
  "POCO SONG": {
   "audio": null,
@@ -823,6 +911,14 @@
   "special": "None",
   "w": 26
  },
+ "SATS TOSS": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 32,
+  "special": "None",
+  "w": 49
+ },
  "SCATHE": {
   "audio": null,
   "delayed": false,
@@ -879,6 +975,14 @@
   "special": "None",
   "w": 26
  },
+ "SHIELD BASH": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 32,
+  "special": "None",
+  "w": 49
+ },
  "SHOCK PUNCH": {
   "audio": null,
   "delayed": false,
@@ -886,6 +990,14 @@
   "h": 45,
   "special": "None",
   "w": 47
+ },
+ "SHRAPNEL": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 24,
+  "special": "None",
+  "w": 26
  },
  "SKEWER": {
   "audio": null,
@@ -1031,6 +1143,14 @@
   "special": "None",
   "w": 59
  },
+ "THUNDER SLASH": {
+  "audio": null,
+  "delayed": false,
+  "frames": 6,
+  "h": 47,
+  "special": "None",
+  "w": 53
+ },
  "THUNDERCLAP": {
   "audio": null,
   "delayed": false,
@@ -1086,6 +1206,14 @@
   "h": 30,
   "special": "None",
   "w": 22
+ },
+ "TYPHOON": {
+  "audio": null,
+  "delayed": false,
+  "frames": 9,
+  "h": 22,
+  "special": "None",
+  "w": 44
  },
  "UPPERCUT": {
   "audio": null,

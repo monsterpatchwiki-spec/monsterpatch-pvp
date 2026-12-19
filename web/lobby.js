@@ -184,7 +184,7 @@ function showTab(t) {
       STATS.map(k => +((x.stats || {})[k] || {}).growth || 0)]));
     const before = sig(teamOut());
     const after = sig(bModels.filter(m => m.key).map(modelToSquad));
-    if (before !== after) { setDirty(true); lobbyMsg('This team had picks the game does not allow together (more than one from a level-up row). It has been laid out on the game\'s rows: check its moves and passives, then press SAVE TEAM.', true); }
+    if (before !== after && !bNote) { setDirty(true); lobbyMsg('This team had picks the game does not allow together (more than one from a level-up row). It has been laid out on the game\'s rows: check its moves and passives, then press SAVE TEAM.', true); }
     renderBuilder();
   }
   if (t === 'admin') adminSearch();

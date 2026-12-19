@@ -7,7 +7,7 @@ import UnityPy
 from PIL import Image
 import game_data_dump as gd
 D = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Monsterpatch\Monsterpatch_Data")
-schema = json.loads(Path(r"C:\Users\crtra\Downloads\folder 2\game_baseline\build_27464199\game_data\schema.json").read_text(encoding="utf-8-sig"))
+schema = json.loads(Path(r"C:\Users\crtra\Downloads\folder 2\game_baseline\build_27522909\game_data\schema.json").read_text(encoding="utf-8-sig"))
 out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
 g = UnityPy.load(str(D / "globalgamemanagers.assets"))
 script_class = {}

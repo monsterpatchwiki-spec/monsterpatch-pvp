@@ -56,6 +56,9 @@ main#battle { padding: 8px 16px; max-width: 1500px; margin: 0 auto; }
 .mon { position: absolute; transform: translate(-50%, -100%); transition: left .5s ease, top .5s ease, opacity .5s, filter .5s; display: flex; flex-direction: column; align-items: center; cursor: default; }
 .mon .sprite { display: block; image-rendering: pixelated; background-size: 400% 300%; background-repeat: no-repeat; }
 .mon.foe .sprite { transform: scaleX(-1); }
+/* BURROW: the MoN sits low behind the game's dirt mound */
+.mon.burrowed .sprite { clip-path: inset(0 0 30% 0); translate: 0 30%; }
+.mon.burrowed::after { content: ''; position: absolute; left: 50%; bottom: -6%; width: 120%; aspect-ratio: 2; translate: -50% 0; background: url(status/burrowFront.png) center / 100% 100% no-repeat; image-rendering: pixelated; pointer-events: none; }
 .mon .mini { position: relative; width: 34px; height: 5px; background: #4a3b36; border: 1px solid var(--black); border-radius: 3px; overflow: hidden; margin-bottom: 3px; }
 .mon .mini .hp { position: absolute; left: 0; top: 0; height: 100%; width: 100%; transform-origin: 0 50%; transition: transform .4s ease-out, background-color .4s; will-change: transform; }
 .mon.fainted, .hud.fainted { opacity: .28; filter: grayscale(1); }

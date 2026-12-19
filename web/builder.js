@@ -39,7 +39,8 @@ function modelToSquad(m) {
 }
 
 /// fit a list of wanted values onto rows (one per row); returns {row level: value} or null
-function fitRows(rows, wanted) {
+/// loose: values that fit nowhere are left out instead of failing the whole list
+function fitRows(rows, wanted, loose) {
   const owner = {};
   const tryItem = (i, seen) => {
     for (const r of rows) {
@@ -49,7 +50,7 @@ function fitRows(rows, wanted) {
     }
     return false;
   };
-  for (let i = 0; i < wanted.length; i++) if (!tryItem(i, new Set())) return null;
+  for (let i = 0; i < wanted.length; i++) if (!tryItem(i, new Set()) && !loose) return null;
   return Object.fromEntries(Object.entries(owner).map(([lv, i]) => [lv, wanted[i]]));
 }
 
@@ -63,7 +64,7 @@ function squadToModel(s, i) {
   const moves = [...new Set((s.moves || []).map(up).filter(Boolean))];
   const passives = [...new Set((s.passives || []).map(up).filter(Boolean))];
   const picks = {};
-  Object.assign(picks, fitRows(rows.filter(r => r.kind === 'move'), moves.filter(m => m !== e.growth.startingMove)) || {});
+  Object.assign(picks, fitRows(rows.filter(r => r.kind === 'move'), moves.filter(m => m !== e.growth.startingMove), true));
   // the starting passive: an own one if listed, else the one that isn't on a passive row
   let start = passives.find(p => e.growth.startPassives.includes(p));
   let rest = passives.filter(p => p !== start);
@@ -74,7 +75,11 @@ function squadToModel(s, i) {
       if (f) { start = p; fit = f; break; }
     }
   }
-  Object.assign(picks, fit || {});
+  if (!fit) {   // something isn't available any more: keep every passive that still is
+    if (!start) start = rest.find(p => (DEX.bredPool || []).includes(p) && !rows.some(r => r.kind === 'passive' && rowOpts(r).includes(p)));
+    fit = fitRows(rows.filter(r => r.kind === 'passive'), passives.filter(p => p !== start), true);
+  }
+  Object.assign(picks, fit);
   const pts = [];
   for (const st of STATS) for (let k = 0; k < (+((s.stats || {})[st] || {}).growth || 0); k++) pts.push(st);
   Object.assign(picks, fitRows(rows.filter(r => r.kind === 'stat'), pts) || {});
@@ -141,13 +146,29 @@ function setDirty(on) {
 function builderSquad() { return bModels.filter(m => m.key).sort((a, b) => a.slot - b.slot).map(modelToSquad); }
 function bLoad() {
   const t = activeTeam();
-  bModels = (t ? t.squad : []).filter(s => s && s.mon).map(squadToModel);
-  setDirty(false);
+  const saved = (t ? t.squad : []).filter(s => s && s.mon);
+  bModels = saved.map(squadToModel);
+  bNote = gameUpdateNote(saved);
+  setDirty(!!bNote);   // the changes still have to be saved
+}
+let bNote = '';
+/// saved moves/passives the MoN can no longer have (a game update changed its level-up rows)
+function gameUpdateNote(saved) {
+  const up = x => String(x || '').trim().toUpperCase(), out = [];
+  saved.forEach((s, i) => {
+    const m = bModels[i];
+    if (!m.key) return;
+    const now = modelToSquad(m);
+    const gone = [...(s.moves || []).filter(x => x && !(now.moves || []).map(up).includes(up(x))), ...(s.passives || []).filter(x => x && !(now.passives || []).map(up).includes(up(x)))];
+    if (gone.length) out.push(`${m.key} lost ${gone.map(up).join(', ')}`);
+  });
+  return out.length ? `This team no longer fits the level-up rows: ${out.join('; ')}. Check the new picks, then press SAVE TEAM.` : '';
 }
 function bSave() {
   const t = activeTeam();
   if (!t) return;
   t.squad = builderSquad();
+  bNote = '';
   saveTeams();
   setDirty(false);
   renderTeams();
@@ -341,7 +362,7 @@ function bProblems() {
 function renderBuilder() {
   const box = $('builder');
   if (!box || !DEX) return;
-  $('bCheck').textContent = bProblems().join(' ');
+  $('bCheck').textContent = [bNote, ...bProblems()].filter(Boolean).join(' ');
   const keep = box.scrollTop;
   box.innerHTML = `<div class="tb-grid2">${[1, 2, 3, 4].map(tbSlot).join('')}</div><div class="tb-mz">MATCHUP ZONE</div>${tbMatchups()}`;
   box.scrollTop = keep;

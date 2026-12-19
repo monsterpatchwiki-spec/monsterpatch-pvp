@@ -13,7 +13,7 @@ pub const RES: usize = 4;
 pub const SPD: usize = 5;
 pub const STATS: [&str; 6] = ["HP", "ATK", "MAG", "DEF", "RES", "SPD"];
 
-pub const BUFFS: [&str; 9] = ["REGEN", "ATK UP", "MAG UP", "DEF UP", "RES UP", "HASTE", "EVADE", "INVINCIBLE", "HEXPROOF"];
+pub const BUFFS: [&str; 10] = ["REGEN", "ATK UP", "MAG UP", "DEF UP", "RES UP", "HASTE", "EVADE", "INVINCIBLE", "HEXPROOF", "BURROW"];
 pub const DEBUFFS: [&str; 11] = ["POISON", "BURN", "ATK BREAK", "MAG BREAK", "DEF BREAK", "RES BREAK", "SLOW", "STUN", "SILENCE", "NOHEAL", "BLIND"];
 pub const REGEN: usize = 0;
 pub const ATKUP: usize = 1;
@@ -24,6 +24,8 @@ pub const HASTE: usize = 5;
 pub const EVADE: usize = 6;
 pub const INVINCIBLE: usize = 7;
 pub const HEXPROOF: usize = 8;
+/// v0.828: hits from the other side always miss, and it blocks debuffs like HEXPROOF
+pub const BURROW: usize = 9;
 pub const POISON: usize = 0;
 pub const BURN: usize = 1;
 pub const ATKBRK: usize = 2;
@@ -35,7 +37,7 @@ pub const STUN: usize = 7;
 pub const SILENCE: usize = 8;
 pub const NOHEAL: usize = 9;
 pub const BLIND: usize = 10;
-pub const N_BUFFS: usize = 9;
+pub const N_BUFFS: usize = 10;
 pub const N_DEBUFFS: usize = 11;
 
 pub const TOKENS: [&str; 4] = ["SUNLIGHT", "LEAF", "DARKNESS", "SHELL"];
@@ -118,7 +120,15 @@ impl Eff {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Consume { pub tok: usize, pub power: i64, pub trig: i64, pub target: Option<Tgt> }
+pub struct Consume {
+    pub tok: usize,
+    /// a second token that is needed (and used) too, e.g. TYPHOON: LEAF AND SHELL
+    pub tok2: Option<usize>,
+    pub power: i64,
+    pub trig: i64,
+    pub double: bool,
+    pub target: Option<Tgt>,
+}
 
 #[derive(Clone, Debug)]
 pub struct Move {
@@ -141,7 +151,26 @@ pub struct Move {
     pub slugger: bool,
     pub is_song: bool,
     pub damaging: bool,
+    /// v0.828: share of the damage dealt the user heals / gains as SHIELD (NECTAR DRAIN, SHIELD BASH)
+    pub drain_heal: f64,
+    pub drain_shield: f64,
+    /// EXPUNGE: triggers up to 3 of the target's POISON stacks at once and removes them
+    pub expunge: bool,
+    /// SATS TOSS: extra power against a target with SHIELD (game: the player's SATS / 100; fixed at 100 here)
+    pub shielded_power: i64,
+    /// FERAL: +1 trigger while the user is at 60% HP or less
+    pub feral: bool,
+    /// BOMB SCALING: the user is left at 1 HP instead of fainting
+    pub bomb: bool,
+    /// separate damage multiplier (BOMB SCALING x1.2)
+    pub mul: f64,
+    /// the move as it is when its token changes its target (DELUGE with a SHELL hits ALL ENEMIES, and
+    /// since v0.828 passives see that target: DRENCH applies, single-target passives don't)
+    pub alt: Option<Box<Move>>,
 }
+
+/// SATS TOSS power against a shielded target (10,000 SATS; enemies in the game use level x 100)
+pub const SATS_POWER: i64 = 100;
 
 impl Move {
     pub fn has_tag(&self, t: &str) -> bool { self.tag.split(' ').any(|x| x == t) }
@@ -284,7 +313,7 @@ impl EffRe {
         let buf = alt(&BUFFS);
         EffRe {
             split: Regex::new(r"\.\s*").unwrap(),
-            consume: Regex::new(r"^CONSUME (\w+): (.*)").unwrap(),
+            consume: Regex::new(r"^CONSUME (\w+)(?: AND (\w+))?: (.*)").unwrap(),
             cpow: Regex::new(r"^Increase power by (\d+)").unwrap(),
             ctrig: Regex::new(r"^Increase trigger count by (\d+)").unwrap(),
             call: Regex::new(r"^Target ALL ENEMIES").unwrap(),
@@ -315,19 +344,28 @@ fn parse_effect(re: &EffRe, text: &str, cat: u8, name: &str) -> (Vec<Eff>, Optio
     for sent in re.split.split(text).map(|s| s.trim()).filter(|s| !s.is_empty()) {
         if let Some(m) = re.consume.captures(sent) {
             let tok = tok_id(&m[1]);
-            let rest = m.get(2).unwrap().as_str();
+            let tok2 = m.get(2).map(|x| tok_id(x.as_str()));
+            let rest = m.get(3).unwrap().as_str();
+            if rest == "Double power" {
+                consume = Some(Consume { tok, tok2, power: 0, trig: 0, double: true, target: None });
+                continue;
+            }
             if let Some(mm) = re.cpow.captures(rest) {
-                consume = Some(Consume { tok, power: mm[1].parse().unwrap(), trig: 0, target: None });
+                consume = Some(Consume { tok, tok2, double: false, power: mm[1].parse().unwrap(), trig: 0, target: None });
                 continue;
             }
             if let Some(mm) = re.ctrig.captures(rest) {
-                consume = Some(Consume { tok, power: 0, trig: mm[1].parse().unwrap(), target: None });
+                consume = Some(Consume { tok, tok2, double: false, power: 0, trig: mm[1].parse().unwrap(), target: None });
                 continue;
             }
             if re.call.is_match(rest) {
-                consume = Some(Consume { tok, power: 0, trig: 0, target: Some(Tgt::AE) });
+                consume = Some(Consume { tok, tok2, double: false, power: 0, trig: 0, target: Some(Tgt::AE) });
                 continue;
             }
+        }
+        // read in Game::load (drain_heal, drain_shield, expunge, shielded_power)
+        if sent.ends_with("of the damage dealt") || sent.starts_with("Trigger up to 3 of the target's POISON") || sent.starts_with("If the target has SHIELD") {
+            continue;
         }
         if sent == "User faints" {
             faint = true;
@@ -410,7 +448,7 @@ fn passive_debuff_of(name: &str) -> i64 {
         "VICIOUS" => 7, "SMOLDER" => 10, "RANDOM POISON" => 10, "CHAOS" => 6, "STINKY" => 3,
         "FLASHBANG" => 5, "VENOMOUS" => 10, "HOT WATER" => 10, "FIRE TALONS" => 10,
         "DEF BREAKER" => 4, "RES BREAKER" => 4, "SLUDGE" => 3, "CURSED" => 3, "TOXIC BODY" => 5,
-        "MAX POISON" => 5, "MAX BURN" => 5, _ => 0,
+        "MAX POISON" => 5, "MAX BURN" => 5, "MAX POLLEN" => 10, "HOT ENGINE" => 5, "ATOMIC ROAR" => 4, _ => 0,
     }
 }
 
@@ -494,7 +532,7 @@ impl Game {
             let sc = m["scale"].as_str().unwrap_or("ATK").to_uppercase();
             let sc = if sc.is_empty() { "ATK".to_string() } else { sc };
             let mut stat = ATK;
-            for (k, idx) in [("ATK", ATK), ("MAG", MAG), ("DEF", DEF), ("RES", RES), ("SPD", SPD)] {
+            for (k, idx) in [("HP", HP), ("ATK", ATK), ("MAG", MAG), ("DEF", DEF), ("RES", RES), ("SPD", SPD)] {
                 if sc.contains(k) { stat = idx; }
             }
             let target = Tgt::parse(m["target"].as_str().unwrap());
@@ -506,11 +544,16 @@ impl Game {
                 Some(t) if !t.is_empty() => parse_effect(&re, t, cat, name),
                 _ => (Vec::new(), None, false),
             };
+            let txt = m["effect"].as_str().unwrap_or("");
+            let drain = |k: &str| if txt.contains(k) { 0.5 } else { 0.0 };
+            let shielded_power = if txt.starts_with("If the target has SHIELD") { SATS_POWER } else { 0 };
             let is_song = name.contains("SONG") || tag == "SONG";
             moves.insert(name.clone(), Move {
                 name: name.clone(), house, phys: m["pm"].as_str().unwrap().to_uppercase().starts_with('P'), cat,
                 power, trig, stat, target, cd, tag, effects, consume, faint, crit_bonus: 0, dmg_pct: 0.0,
-                hit_extra: Vec::new(), slugger: false, is_song, damaging: cat == 0 && power > 0,
+                hit_extra: Vec::new(), slugger: false, is_song, damaging: cat == 0 && (power > 0 || shielded_power > 0),
+                drain_heal: drain("HEAL equal to 50% of the damage dealt"), drain_shield: drain("Gain SHIELD equal to 50% of the damage dealt"),
+                expunge: txt.starts_with("Trigger up to 3 of the target's POISON"), shielded_power, feral: false, bomb: false, mul: 1.0, alt: None,
             });
         }
         let nh = houses.len();
@@ -592,6 +635,7 @@ impl Game {
     /// Python apply_move_passives
     pub fn apply_move_passives(&self, mv: &mut Move, passives: &[&str], item: Option<&str>) {
         let n = mv.name.clone();
+        let tgt0 = mv.target; // the game checks FERAL against the move's target before passives change it
         for &pn in passives {
             if mv.cat == 0 {
                 match pn {
@@ -628,6 +672,11 @@ impl Game {
                     "AUTO FLARE" if mv.tag == "FLARE" => mv.trig += 2,
                     "METALSMITH" if n.contains("HAMMER") => mv.trig += 2,
                     "SOUL BLASTER" if mv.damaging => mv.stat = RES,
+                    "FERAL" if tgt0 == Tgt::SE => mv.feral = true,
+                    "BOMB SCALING" if mv.faint => {
+                        mv.bomb = true;
+                        mv.mul = 1.2;
+                    }
                     _ => {}
                 }
             } else if mv.cat == 1 && pn == "CLERIC" {
@@ -648,17 +697,30 @@ impl Game {
         }
     }
 
-    fn move_sig(m: &Move) -> (i64, i64, Tgt, i64, u64, Vec<Eff>, bool, usize) {
-        (m.power, m.trig, m.target, m.crit_bonus, m.dmg_pct.to_bits(), m.hit_extra.clone(), m.slugger, m.stat)
+    /// a move with the holder's passives and item applied, plus its "target changed by a token" version
+    pub fn built_move(&self, name: &str, passives: &[&str], item: Option<&str>) -> Move {
+        let mut mv = self.base_move(name).clone();
+        if let Some(Consume { tok, target: Some(t), .. }) = mv.consume {
+            let mut a = mv.clone();
+            a.target = t;
+            a.consume = Some(Consume { tok, tok2: None, power: 0, trig: 0, double: false, target: None });
+            self.apply_move_passives(&mut a, passives, item);
+            mv.alt = Some(Box::new(a));
+        }
+        self.apply_move_passives(&mut mv, passives, item);
+        mv
+    }
+
+    fn move_sig(m: &Move) -> (i64, i64, Tgt, i64, u64, Vec<Eff>, bool, usize, bool, bool, u64) {
+        (m.power, m.trig, m.target, m.crit_bonus, m.dmg_pct.to_bits(), m.hit_extra.clone(), m.slugger, m.stat, m.feral, m.bomb,
+         m.alt.as_ref().map_or(0.0, |a| a.dmg_pct).to_bits())
     }
 
     fn move_mod_passives(&self, name: &str, passives: &[&str]) -> Vec<u16> {
-        let m0 = self.base_move(name);
-        let s0 = Self::move_sig(m0);
+        let s0 = Self::move_sig(&self.built_move(name, &[], None));
         let mut out: Vec<u16> = Vec::new();
         for &pn in passives {
-            let mut m = m0.clone();
-            self.apply_move_passives(&mut m, &[pn], None);
+            let m = self.built_move(name, &[pn], None);
             if Self::move_sig(&m) != s0 {
                 let id = self.pid[pn];
                 if !out.contains(&id) { out.push(id); }
@@ -756,8 +818,7 @@ impl Game {
         let item_s = b.item.as_deref();
         let mut moves = Vec::new();
         for mn in &b.moves {
-            let mut mv = self.base_move(mn).clone();
-            self.apply_move_passives(&mut mv, &passives, item_s);
+            let mv = self.built_move(mn, &passives, item_s);
             moves.push(mv);
         }
         let pids: Vec<u16> = passives.iter().map(|x| *self.pid.get(*x).unwrap_or_else(|| panic!("passive {x}"))).collect();
@@ -780,7 +841,7 @@ fn threat_score(s: &Spec) -> f64 {
     for mv in &s.moves {
         if mv.cat == 0 && mv.power > 0 {
             let spread = if matches!(mv.target, Tgt::AE | Tgt::FE | Tgt::BE) { 1.8 } else { 1.0 };
-            best = best.max(mv.power as f64 * mv.trig as f64 * s.stats[mv.stat] as f64 * spread);
+            best = best.max(mv.power as f64 * mv.trig as f64 * (if mv.stat == HP { s.maxhp } else { s.stats[mv.stat] }) as f64 * spread);
         }
     }
     best
@@ -842,8 +903,7 @@ impl Game {
         let item_s = item.as_deref();
         let mut mvs = Vec::new();
         for mn in moves {
-            let mut mv = self.base_move(mn).clone();
-            self.apply_move_passives(&mut mv, &passives, item_s);
+            let mv = self.built_move(mn, &passives, item_s);
             mvs.push(mv);
         }
         let pids: Vec<u16> = passives.iter().map(|x| self.pid[*x]).collect();

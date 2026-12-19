@@ -1,0 +1,294 @@
+//! v0.828 rules, checked one by one on hand-made boards (`cargo test`). Same file in the sim and the PvP server.
+use super::*;
+use crate::rng::PyRandom;
+
+fn game() -> &'static Game {
+    static G: std::sync::OnceLock<Game> = std::sync::OnceLock::new();
+    G.get_or_init(|| Game::load(&std::env::var("TEST_DATA").unwrap_or_else(|_| "data/game_data.json".into())))
+}
+fn sv(x: &[&str]) -> Vec<String> { x.iter().map(|s| s.to_string()).collect() }
+fn spec(key: &str, passives: &[&str], moves: &[&str]) -> &'static Spec { spec_item(key, passives, moves, None) }
+fn spec_item(key: &str, passives: &[&str], moves: &[&str], item: Option<&str>) -> &'static Spec {
+    Box::leak(Box::new(compile(game(), key, &sv(passives), &sv(moves), &item.map(|s| s.to_string()))))
+}
+fn compile(g: &Game, key: &str, passives: &[String], moves: &[String], item: &Option<String>) -> Spec {
+    g.compile_custom(key, passives, &[0; 6], &[1.0; 6], &None, moves, item)
+}
+type B = Battle<'static, 'static, PyRandom>;
+/// side A: one attacker in slot 2; side B: two front mons (no passives)
+fn board(a: &'static Spec, b: &'static Spec, seed: u64) -> B {
+    let mut x = Battle::new(game(), &[(a, 2)], &[(b, 2), (b, 4)], PyRandom::new(seed));
+    for m in x.mons.iter_mut() { m.meter = 50.0; }
+    x
+}
+const FOE: &str = "Protoslime";
+fn foe() -> &'static Spec { spec(FOE, &[], &["BONK"]) }
+/// does `f` on fresh boards until the move hit (2% base miss), then returns the board
+fn hitting(a: &'static Spec, b: &'static Spec, setup: impl Fn(&mut B), tgt: Option<usize>) -> B {
+    for seed in 1..60 {
+        let mut x = board(a, b, seed);
+        setup(&mut x);
+        let before: Vec<i64> = x.mons.iter().map(|m| m.hp + m.shield).collect();
+        assert!(x.resolve(0, 0, tgt));
+        let t = tgt.unwrap_or(1);
+        if x.mons[t].hp + x.mons[t].shield < before[t] { return x; }
+    }
+    panic!("never hit");
+}
+
+#[test]
+fn new_moves_read_right() {
+    let m = |n: &str| game().moves[n].clone();
+    for (n, pw, tr, tg, cd, st) in [("HEATWAVE", 25, 1, Tgt::AE, 2, MAG), ("ERUPTION", 60, 1, Tgt::AE, 3, ATK), ("NECTAR DRAIN", 50, 1, Tgt::SE, 2, MAG),
+        ("BLACK STORM", 45, 1, Tgt::AE, 3, ATK), ("NULLIFY", 10, 1, Tgt::AE, 2, MAG), ("MIRROR BURST", 35, 1, Tgt::AE, 2, RES), ("METAL MAGIC", 50, 1, Tgt::SE, 2, MAG),
+        ("DISARM", 50, 1, Tgt::SE, 2, ATK), ("SHIELD BASH", 50, 1, Tgt::SE, 2, DEF), ("SHRAPNEL", 35, 1, Tgt::AE, 2, DEF), ("BELLY FLOP", 40, 1, Tgt::SE, 2, HP),
+        ("TYPHOON", 20, 3, Tgt::RE, 1, MAG), ("EXPUNGE", 10, 1, Tgt::SE, 3, MAG), ("THUNDER SLASH", 30, 2, Tgt::FE, 2, ATK), ("SATS TOSS", 0, 1, Tgt::SE, 3, ATK), ("PETRIFY", 40, 1, Tgt::SE, 2, ATK)] {
+        let x = m(n);
+        assert_eq!((x.power, x.trig, x.target, x.cd, x.stat), (pw, tr, tg, cd, st), "{n}");
+    }
+    assert_eq!(m("HEATWAVE").effects, vec![Eff::Debuff { d: BURN, dur: 2, ch: 50 }]);
+    assert_eq!(m("ERUPTION").effects, vec![Eff::Debuff { d: BURN, dur: 3, ch: 50 }]);
+    assert_eq!(m("BLACK STORM").effects, vec![Eff::Debuff { d: ATKBRK, dur: 2, ch: 50 }]);
+    assert_eq!(m("NULLIFY").effects, vec![Eff::Debuff { d: MAGBRK, dur: 2, ch: 50 }, Eff::Debuff { d: SILENCE, dur: 1, ch: 25 }]);
+    assert_eq!(m("METAL MAGIC").effects, vec![Eff::Debuff { d: MAGBRK, dur: 2, ch: 50 }]);
+    assert_eq!(m("DISARM").effects, vec![Eff::Debuff { d: ATKBRK, dur: 2, ch: 100 }]);
+    assert_eq!(m("SHRAPNEL").effects, vec![Eff::RmTok { n: -1, ch: 100 }]);
+    assert_eq!(m("THUNDER SLASH").effects, vec![Eff::Shuffle { ch: 100 }]);
+    assert_eq!(m("PETRIFY").effects, vec![Eff::Debuff { d: STUN, dur: 1, ch: 100 }]);
+}
+
+#[test]
+fn drain_moves() {
+    let x = hitting(spec("Flamora", &[], &["NECTAR DRAIN"]), foe(), |b| b.mons[0].hp = 10, Some(1));
+    let dealt = x.mons[1].maxhp - x.mons[1].hp;
+    assert_eq!(x.mons[0].hp, (10 + rnd(dealt as f64 * 0.5).max(1)).min(x.mons[0].maxhp));
+    let x = hitting(spec("Flamora", &[], &["NECTAR DRAIN"]), foe(), |b| { b.mons[0].hp = 10; b.mons[0].debuffs[NOHEAL] = 2; }, Some(1));
+    assert_eq!(x.mons[0].hp, 10, "NOHEAL stops it");
+    let x = hitting(spec("Adamantis", &["COUNTER STANCE"], &["SHIELD BASH"]), foe(), |_| (), Some(1));
+    let dealt = x.mons[1].maxhp - x.mons[1].hp;
+    assert_eq!(x.mons[0].shield, rnd(dealt as f64 * 0.5).max(1));
+    assert_eq!(x.mons[0].buffs[ATKUP], 0, "not an ON SHIELDED gain");
+    let x = hitting(spec("Flamora", &[], &["NECTAR DRAIN"]), foe(), |b| { b.mons[0].hp = 10; b.mons[1].buffs[INVINCIBLE] = 0; }, Some(1));
+    assert!(x.mons[0].hp > 10);
+}
+
+#[test]
+fn expunge_uses_poison() {
+    for (pass, per) in [(&[][..], 1), (&["MAX POISON"][..], 2), (&["MAX POISON", "MAX POLLEN"][..], 3)] {
+        let a = spec("Noxecution", pass, &["EXPUNGE"]);
+        let x = hitting(a, foe(), |b| { b.mons[1].maxhp = 100_00; b.mons[1].hp = 100_00; b.mons[1].debuffs[POISON] = 5; }, Some(1));
+        assert_eq!(x.mons[1].debuffs[POISON], 2);
+        let lost = 10000 - x.mons[1].hp;
+        let ticks = 3 * per * 999; // 10% of 10,000 is over the 999 cap
+        assert!(lost > ticks && lost < ticks + 900, "{lost} vs {ticks}");
+    }
+    let x = hitting(spec("Noxecution", &[], &["EXPUNGE"]), foe(), |_| (), Some(1));
+    assert!(x.mons[1].maxhp - x.mons[1].hp < 120, "no poison: just the small hit");
+}
+
+#[test]
+fn belly_flop_uses_max_hp() {
+    let (a, b) = (spec("Protoslime", &[], &["BELLY FLOP"]), spec("Protoslime", &["BIG HEART"], &["BELLY FLOP"]));
+    let (x, y) = (board(a, foe(), 1), board(b, foe(), 1));
+    assert!((y.mons[0].maxhp as f64 / x.mons[0].maxhp as f64 - 1.2).abs() < 0.01);
+    let (d, e) = (x.base_damage(0, 1, &a.moves[0], 40), y.base_damage(0, 1, &b.moves[0], 40));
+    let want = |hp: i64| (hp as f64 * 40.0 * 0.015 + 2.0) * 80.0 / (80.0 + foe().stats[DEF] as f64) * game().house_mult(a.moves[0].house, &foe().houses) * if a.houses.contains(&a.moves[0].house) { 1.25 } else { 1.0 };
+    assert!((d - want(x.mons[0].maxhp)).abs() < 1e-6 && (e - want(y.mons[0].maxhp)).abs() < 1e-6);
+}
+
+#[test]
+fn typhoon_needs_both_tokens() {
+    let a = spec("Narwallop", &["LIMIT BREAK"], &["TYPHOON"]);
+    let mut x = board(a, foe(), 1);
+    assert_eq!(x.move_power_and_target(0, &a.moves[0]).0, 30);
+    x.tokens[0][LEAF] = 2;
+    assert_eq!(x.move_power_and_target(0, &a.moves[0]).0, 30);
+    x.tokens[0][SHELL] = 1;
+    assert_eq!(x.move_power_and_target(0, &a.moves[0]).0, 60, "(20 + 10) x 2");
+    x.resolve(0, 0, None);
+    assert_eq!((x.tokens[0][LEAF], x.tokens[0][SHELL]), (1, 0));
+}
+
+#[test]
+fn sats_toss_only_into_shields() {
+    let a = spec("Beakbeard", &[], &["SATS TOSS"]);
+    let mut x = board(a, foe(), 1);
+    let none = x.base_damage(0, 1, &a.moves[0], 0);
+    x.mons[1].shield = 50;
+    let full = x.base_damage(0, 1, &a.moves[0], 0);
+    let off = a.stats[ATK] as f64;
+    assert!((full / none - (off * 1.5 + 2.0) / 2.0).abs() < 1e-6, "{none} {full}");
+    // the AI picks the shielded target
+    x.mons[0].cds[0] = 0;
+    x.mons[1].shield = 0;
+    x.mons[2].shield = 200;
+    assert_eq!(x.decide(0), (0, Some(2)));
+}
+
+#[test]
+fn burrow() {
+    let a = spec("Pocobo", &[], &["DISARM"]);
+    for seed in 1..40 {
+        let mut x = board(a, foe(), seed);
+        x.mons[1].buffs[BURROW] = 2;
+        x.resolve(0, 0, Some(1));
+        assert_eq!(x.mons[1].hp, x.mons[1].maxhp);
+        assert!(x.mons[1].debuffs.iter().all(|&d| d == 0));
+        x.apply_debuff(1, STUN, 2, None);
+        assert_eq!(x.mons[1].debuffs[STUN], 0);
+        x.tick_durations(1);
+        assert_eq!(x.mons[1].buffs[BURROW], 1);
+        x.mons[1].buffs[BURROW] = 2;
+        assert_eq!(x.decide(0).1, Some(2), "the AI hits the one it can hit");
+    }
+    // TUNNELER: 50% when damaged, once
+    let t = spec(FOE, &["TUNNELER"], &["BONK"]);
+    let (mut got, n) = (0, 400);
+    for seed in 0..n {
+        let mut x = board(a, t, seed + 1);
+        x.on_damaged(1, 0);
+        if x.mons[1].buffs[BURROW] == 2 {
+            got += 1;
+            x.mons[1].buffs[BURROW] = 0;
+            for _ in 0..20 { x.on_damaged(1, 0); }
+            assert_eq!(x.mons[1].buffs[BURROW], 0, "once per battle");
+        }
+    }
+    assert!((160..240).contains(&got), "{got}");
+}
+
+#[test]
+fn cap_999() {
+    let mut x = board(spec("Pocobo", &[], &["BONK"]), foe(), 1);
+    x.mons[1].maxhp = 50_000;
+    x.mons[1].hp = 50_000;
+    x.raw_damage(1, 5_000);
+    assert_eq!(x.mons[1].hp, 50_000 - 999);
+    x.mons[1].debuffs[POISON] = 1;
+    x.end_of_turn_ticks(1);
+    assert_eq!(x.mons[1].hp, 50_000 - 2 * 999);
+}
+
+#[test]
+fn bomb_scaling() {
+    let (a, b) = (spec("Explotoad", &[], &["EXPLODE"]), spec("Explotoad", &["BOMB SCALING"], &["EXPLODE"]));
+    let big = |x: &mut B| { for m in 1..3 { x.mons[m].maxhp = 9999; x.mons[m].hp = 9999; } x.mons[0].shield = 30; };
+    assert!(!hitting(a, foe(), big, None).mons[0].alive);
+    let x = hitting(b, foe(), big, None);
+    assert!(x.mons[0].alive && x.mons[0].hp == 1 && x.mons[0].shield == 0);
+    let d = |s: &'static Spec| board(s, foe(), 1).base_damage(0, 1, &s.moves[0], 150);
+    assert!((d(b) / d(a) - 1.2).abs() < 1e-9);
+}
+
+#[test]
+fn max_pollen_and_hot_engine() {
+    for (pass, n) in [(&[][..], 1), (&["MAX POLLEN"][..], 2), (&["MAX POLLEN", "MAX BURN"][..], 3)] {
+        let mut x = board(spec("Pocobo", pass, &["BONK"]), foe(), 1);
+        let t = rnd(x.mons[1].maxhp as f64 * 0.1);
+        x.mons[1].debuffs[BURN] = 2;
+        x.end_of_turn_ticks(1);
+        assert_eq!(x.mons[1].maxhp - x.mons[1].hp, t * n);
+        let mut x = board(spec("Pocobo", pass, &["BONK"]), foe(), 1);
+        x.mons[1].debuffs[POISON] = 2;
+        x.end_of_turn_ticks(1);
+        assert_eq!(x.mons[1].maxhp - x.mons[1].hp, t * if n == 1 { 1 } else { 2 });
+    }
+    let h = spec("Solareon", &["HOT ENGINE", "MAX BURN"], &["BONK"]);
+    let mut x = board(h, foe(), 1);
+    let t = rnd(x.mons[1].maxhp as f64 * 0.1);
+    x.mons[1].debuffs[BURN] = 3;
+    x.hot_engine(0);
+    assert_eq!(x.mons[1].hp, x.mons[1].maxhp, "needs a SUNLIGHT");
+    x.tokens[0][SUNLIGHT] = 2;
+    x.hot_engine(0);
+    assert_eq!((x.mons[1].maxhp - x.mons[1].hp, x.mons[2].hp, x.tokens[0][SUNLIGHT], x.mons[1].debuffs[BURN]), (2 * t, x.mons[2].maxhp, 1, 3));
+    x.mons[1].debuffs[BURN] = 0;
+    x.hot_engine(0);
+    assert_eq!(x.tokens[0][SUNLIGHT], 1, "no burned enemy: the token is kept");
+}
+
+#[test]
+fn multi_leaf() {
+    for (pass, used) in [(&[][..], 1), (&["MULTI LEAF"][..], 2)] {
+        let mut x = board(spec("Pocobo", pass, &["BONK"]), foe(), 1);
+        x.tokens[0][LEAF] = 3;
+        x.mons[0].hp = 10;
+        x.leaf_heal(0);
+        assert_eq!(x.tokens[0][LEAF], 3 - used);
+        assert_eq!(x.mons[0].hp, 10 + used * rnd(x.mons[0].maxhp as f64 * 0.15));
+        x.mons[0].hp = x.mons[0].maxhp;
+        x.leaf_heal(0);
+        assert_eq!(x.tokens[0][LEAF], 3 - used);
+    }
+}
+
+#[test]
+fn feral() {
+    let a = spec("Grislybear", &["FERAL"], &["BONK", "MIRROR BURST"]);
+    let mut x = board(a, foe(), 1);
+    assert_eq!(x.move_power_and_target(0, &a.moves[0]).1, 1);
+    x.mons[0].hp = x.mons[0].maxhp * 6 / 10;
+    assert_eq!(x.move_power_and_target(0, &a.moves[0]).1, 2);
+    assert_eq!(x.move_power_and_target(0, &a.moves[1]).1, 1);
+}
+
+#[test]
+fn atomic_roar_and_slimey_stuff() {
+    let a = spec("Gaiazard", &["ATOMIC ROAR"], &["BONK"]);
+    let (mut m, mut k, mut both) = (0, 0, 0);
+    for seed in 1..=1000 {
+        let mut x = Battle::new(game(), &[(a, 2)], &[(foe(), 2), (foe(), 4)], PyRandom::new(seed));
+        x.battle_start();
+        for t in 1..3 {
+            let (p, q) = (x.mons[t].debuffs[MAGBRK] == 1, x.mons[t].debuffs[ATKBRK] == 1);
+            m += p as i32; k += q as i32; both += (p && q) as i32;
+        }
+    }
+    assert!((440..560).contains(&m) && (440..560).contains(&k) && (85..165).contains(&both), "{m} {k} {both}");
+    let s = spec(FOE, &["SLIMEY STUFF"], &["BONK"]);
+    let mut x = Battle::new(game(), &[(a, 2)], &[(s, 2)], PyRandom::new(3));
+    x.battle_start();
+    assert_eq!(x.mons[1].buffs[HEXPROOF], 3);
+    assert!(x.crit_proof(1));
+    x.mons[1].buffs = [0; N_BUFFS];
+    assert!(!x.crit_proof(1));
+}
+
+#[test]
+fn deluge_counts_as_all_enemies_with_a_shell() {
+    let a = spec("Narwallop", &["DRENCH", "FERAL", "SLUGGER"], &["DELUGE"]);
+    let mut x = board(a, foe(), 1);
+    x.mons[0].hp = 1;
+    let mv = x.eff_move(0, &a.moves[0]);
+    assert!(mv.slugger && mv.dmg_pct == 0.0 && x.move_power_and_target(0, mv).1 == 2);
+    x.tokens[0][SHELL] = 1;
+    let mv = x.eff_move(0, &a.moves[0]);
+    let (_, tr, tg, used) = x.move_power_and_target(0, mv);
+    assert!(!mv.slugger && mv.dmg_pct == 15.0 && tr == 1 && tg == Tgt::AE && used);
+    let x = hitting(a, foe(), |b| b.tokens[0][SHELL] = 1, None);
+    assert_eq!(x.tokens[0][SHELL], 0);
+    assert!(x.mons[1].hp < x.mons[1].maxhp);
+}
+
+#[test]
+fn no_target_still_moves_cooldowns() {
+    let a = spec("Pocobo", &[], &["THUNDER SLASH", "EXPUNGE"]);
+    let mut x = board(a, foe(), 1);
+    x.mons[1].slot = 1; // nobody stands in front, so a FRONT ENEMIES move has no target
+    x.mons[2].slot = 3;
+    x.mons[0].cds[1] = 3;
+    assert!(!x.resolve(0, 0, None));
+    x.mons[0].cds[0] = 0;
+    x.take_turn(0);
+    assert_eq!((x.mons[0].cds[0], x.mons[0].cds[1]), (0, 2));
+}
+
+#[test]
+fn berserker_multiplies() {
+    let a = spec_item("Bullzerker", &["BERSERKER"], &["BONK"], Some("CRYSTAL HORN"));
+    let mut x = board(a, foe(), 1);
+    let d0 = x.base_damage(0, 1, &a.moves[0], 60);
+    x.mons[0].hp = x.mons[0].maxhp / 2;
+    let f = 1.0 + (x.mons[0].maxhp - x.mons[0].hp) as f64 / x.mons[0].maxhp as f64;
+    assert!((x.base_damage(0, 1, &a.moves[0], 60) / d0 - f).abs() < 1e-9);
+}
