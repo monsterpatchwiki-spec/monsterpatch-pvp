@@ -525,10 +525,16 @@ async function send(idx, target) {
 
 // ranked turn clock (the server's deadline; running out loses the battle)
 setInterval(() => {
-  const c = $('clock');
+  const c = $('clock'), big = $('countdown');
   if (!c) return;
-  if (!clock || over != null || !sess) { c.textContent = ''; return; }
+  if (!clock || over != null || !sess) { c.textContent = ''; big.classList.add('hidden'); return; }
   const s = Math.max(0, Math.ceil((clock.until - Date.now()) / 1000));
   c.textContent = `${clock.side === me() ? 'Your' : "Opponent's"} time: ${s}s`;
-  c.classList.toggle('low', s <= 15 && clock.side === me());
+  const mine = clock.side === me();
+  c.classList.toggle('low', s <= 15 && mine);
+  // the last 10 seconds of your own turn count down in big numbers at the top of the screen
+  const show = mine && s <= 10, n = big.firstElementChild;
+  big.classList.toggle('hidden', !show);
+  big.classList.toggle('last', s <= 5);
+  if (show && n.textContent !== String(s)) { n.textContent = s; n.style.animation = 'none'; void n.offsetWidth; n.style.animation = ''; }
 }, 250);

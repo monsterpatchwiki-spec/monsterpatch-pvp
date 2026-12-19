@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 type B = Battle<'static, 'static, PyRandom>;
 
 /// seconds a ranked player has for each move; running out loses the battle
-const TURN_SECS: u64 = 90;
+const TURN_SECS: u64 = 45;
 const MAX_ROOMS: usize = 500;
 // each open page holds one WebSocket (or, without one, 1-2 long polls) plus short requests
 const MAX_CONNECTIONS: usize = 1500;

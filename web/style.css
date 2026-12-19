@@ -185,6 +185,13 @@ table.board td.acts { display: flex; flex-wrap: wrap; gap: 4px; }
 
 /* ranked turn clock */
 .clock { font-weight: bold; font-size: 13px; min-height: 18px; }
+/* your last 10 seconds, pinned to the top of the screen so it shows wherever the page is scrolled */
+.countdown { position: fixed; left: 50%; top: 8px; translate: -50% 0; z-index: 4000; pointer-events: none; display: flex; align-items: center; gap: 12px; padding: 4px 18px; background: var(--black); border: 3px solid var(--yellow); border-radius: 10px; color: var(--yellow); box-shadow: 0 4px 14px rgba(0, 0, 0, .5); }
+.countdown b { min-width: 58px; text-align: center; font-size: 46px; line-height: 1; animation: countPop .35s ease-out; }
+.countdown span { font-size: 13px; font-weight: bold; letter-spacing: 1px; color: var(--white); }
+.countdown.last { border-color: var(--red); }
+.countdown.last b { color: #ff7b80; }
+@keyframes countPop { from { scale: 1.45; opacity: .4; } }
 .clock.low { color: var(--red); animation: livePulse .8s ease-in-out infinite; }
 @media (max-width: 900px) { .tab { grid-template-columns: 1fr; } .builder { grid-template-columns: 1fr; } .stats { grid-template-columns: repeat(3, 1fr); } }
 

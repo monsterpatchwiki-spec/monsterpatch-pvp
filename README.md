@@ -5,7 +5,7 @@ Live site: https://monsterpatchpvp.com
 
 ## Tabs
 - **RANKED** — log in, press FIND MATCH and you're paired with someone near your rating (no room code).
-  Elo rating (start 1000, K=32). Each move has a 90-second clock; running out of time loses.
+  Elo rating (start 1000, K=32). Each move has a 45-second clock; running out of time loses.
 - **FRIENDLY** — CREATE ROOM and send the code/link; your friend presses JOIN ROOM. Not rated.
 - **PRACTICE** — play against the sim's AI.
 - **TEAM BUILDER** — build teams right on the page (see "Team rules"). Import/export squad JSON,
