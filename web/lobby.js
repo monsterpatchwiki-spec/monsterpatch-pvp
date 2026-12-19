@@ -24,9 +24,11 @@ function loadTeams() {
   if (!TEAMS.length) TEAMS.push({ name: 'Team 1', squad: [] });
   ACTIVE = Math.min(+localStorage.getItem('mppvp_active') || 0, TEAMS.length - 1);
 }
-// the AI plays one of the top 100 4v4 teams from the no-spread-cut mini sim (not the RANDOM TEAM pool)
+// RANDOM TEAM and the practice AI share one pool: half the time one of the top 100 4v4 teams from the
+// no-spread-cut mini sim, half the time a truly random legal team
 let AI_TEAMS = null;
-async function aiTeam() {
+async function poolTeam() {
+  if (Math.random() < 0.5) return randomTeam();
   if (!AI_TEAMS) AI_TEAMS = (await (await fetch('ai_teams.json')).json()).teams;
   const t = AI_TEAMS[Math.floor(Math.random() * AI_TEAMS.length)];
   return t.map(m => modelToSquad({ ...m, grades: {} })).filter(Boolean);
@@ -161,9 +163,11 @@ $('bExport').onclick = () => {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
-$('btnRandom').onclick = () => {
+$('btnRandom').onclick = async () => {
   if (bModels.length && !confirm(`Replace ${activeTeam().name} with a random team? It is only kept if you press SAVE TEAM.`)) return;
-  bModels = randomTeam().map(squadToModel);
+  let squad;
+  try { squad = await poolTeam(); } catch { squad = randomTeam(); }   // sim teams didn't load
+  bModels = squad.map(squadToModel);
   tbChanged();
 };
 
@@ -287,7 +291,7 @@ $('btnJoin').onclick = async () => {
 };
 $('btnCopy').onclick = () => { navigator.clipboard.writeText($('shareLink').value); $('btnCopy').textContent = 'COPIED'; };
 $('btnAI').onclick = async () => {
-  try { enterRoom(await api('/api/create', { name: $('pname').value, team: teamOut(), vsai: true, aiTeam: await aiTeam() })); }
+  try { enterRoom(await api('/api/create', { name: $('pname').value, team: teamOut(), vsai: true, aiTeam: await poolTeam() })); }
   catch (e) { lobbyMsg(e.message); }
 };
 
