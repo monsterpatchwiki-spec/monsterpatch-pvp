@@ -1,7 +1,7 @@
 # Monsterpatch PvP
 
 Monsterpatch battles in the browser, using the balance sim's battle engine (game data v0.827).
-Live site: https://monsterpatch-pvp.onrender.com
+Live site: https://monsterpatchpvp.com
 
 ## Tabs
 - **RANKED** — log in, press FIND MATCH and you're paired with someone near your rating (no room code).

@@ -747,7 +747,7 @@ fn api_forgot(req: &Req) -> Resp {
         u.map(|u| (u.name.clone(), u.email.clone(), accounts::new_reset(&mut d, u.id)))
     };
     if let Some((name, to, token)) = found {
-        let site = std::env::var("SITE_URL").unwrap_or_else(|_| "https://monsterpatch-pvp.onrender.com".into());
+        let site = std::env::var("SITE_URL").unwrap_or_else(|_| "https://monsterpatchpvp.com".into());
         std::thread::spawn(move || accounts::send_mail(&to, "Monsterpatch PvP password reset",
             &format!("Hi {name},\n\nUse this link within 1 hour to set a new password:\n{site}/#reset={token}\n\nIf you didn't ask for this, ignore this email.")));
     }
