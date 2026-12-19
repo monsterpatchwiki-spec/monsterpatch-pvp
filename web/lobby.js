@@ -24,11 +24,10 @@ function loadTeams() {
   if (!TEAMS.length) TEAMS.push({ name: 'Team 1', squad: [] });
   ACTIVE = Math.min(+localStorage.getItem('mppvp_active') || 0, TEAMS.length - 1);
 }
-// RANDOM TEAM and the practice AI share one pool: half the time one of the top 100 4v4 teams from the
-// no-spread-cut mini sim, half the time a truly random legal team
+// Two kinds of ready-made team: randomTeam() (truly random, legal) and simTeam() (one of the top 100 4v4
+// teams from the no-spread-cut mini sim). EASY AI = random, HARD AI = sim, RANDOM TEAM = 50/50.
 let AI_TEAMS = null;
-async function poolTeam() {
-  if (Math.random() < 0.5) return randomTeam();
+async function simTeam() {
   if (!AI_TEAMS) AI_TEAMS = (await (await fetch('ai_teams.json')).json()).teams;
   const t = AI_TEAMS[Math.floor(Math.random() * AI_TEAMS.length)];
   return t.map(m => modelToSquad({ ...m, grades: {} })).filter(Boolean);
@@ -166,7 +165,7 @@ $('bExport').onclick = () => {
 $('btnRandom').onclick = async () => {
   if (bModels.length && !confirm(`Replace ${activeTeam().name} with a random team? It is only kept if you press SAVE TEAM.`)) return;
   let squad;
-  try { squad = await poolTeam(); } catch { squad = randomTeam(); }   // sim teams didn't load
+  try { squad = Math.random() < 0.5 ? randomTeam() : await simTeam(); } catch { squad = randomTeam(); }   // sim teams didn't load
   bModels = squad.map(squadToModel);
   tbChanged();
 };
@@ -290,10 +289,12 @@ $('btnJoin').onclick = async () => {
   catch (e) { lobbyMsg(e.message); }
 };
 $('btnCopy').onclick = () => { navigator.clipboard.writeText($('shareLink').value); $('btnCopy').textContent = 'COPIED'; };
-$('btnAI').onclick = async () => {
-  try { enterRoom(await api('/api/create', { name: $('pname').value, team: teamOut(), vsai: true, aiTeam: await poolTeam() })); }
+async function playAI(hard) {
+  try { enterRoom(await api('/api/create', { name: $('pname').value, team: teamOut(), vsai: true, aiTeam: hard ? await simTeam() : randomTeam() })); }
   catch (e) { lobbyMsg(e.message); }
-};
+}
+$('btnEasy').onclick = () => playAI(false);
+$('btnHard').onclick = () => playAI(true);
 
 // battle buttons
 // leaving a finished battle: forget the saved session first, or boot would resume straight back into the room

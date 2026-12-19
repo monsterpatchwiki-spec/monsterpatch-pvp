@@ -7,7 +7,7 @@ Live site: https://monsterpatchpvp.com
 - **RANKED** — log in, press FIND MATCH and you're paired with someone near your rating (no room code).
   Elo rating (start 1000, K=32). Each move has a 45-second clock; running out of time loses.
 - **FRIENDLY** — CREATE ROOM and send the code/link; your friend presses JOIN ROOM. Not rated.
-- **PRACTICE** — play against the sim's AI.
+- **PRACTICE** — play against the sim's AI: EASY (random teams) or HARD (the sim's top 100 teams).
 - **TEAM BUILDER** — build teams right on the page (see "Team rules"). Import/export squad JSON,
   copy, rename, random team. Edits are kept only when you press SAVE TEAM. Logged in, your teams are saved to your account and load on any device;
   as a guest they're kept in this browser and added to your account the first time you log in.
