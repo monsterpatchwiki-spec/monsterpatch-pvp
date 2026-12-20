@@ -608,19 +608,19 @@ pub fn init(data_dir: &std::path::Path) {
     });
 }
 
-/// recorded battles, newest first, older than `before` (a seq number); at most `limit`
+/// recorded battles between players (vs AI ones are stored but not listed), newest first, older than `before` (a seq number); at most `limit`
 pub fn battles(before: i64, limit: usize) -> Result<Vec<Value>, String> {
     let rows = match std::env::var("DATABASE_URL") {
         Ok(url) if !url.is_empty() => {
             let host = url.split_once("://").map(|x| x.1).unwrap_or("").rsplit_once('@').map(|x| x.1).unwrap_or("")
                 .split(['/', '?', ':']).next().unwrap_or("").to_string();
-            let v = neon(&format!("https://{host}/sql"), &url, &format!("SELECT * FROM battle_teams WHERE seq < $1 ORDER BY seq DESC LIMIT {limit}"), vec![json!(before)])?;
+            let v = neon(&format!("https://{host}/sql"), &url, &format!("SELECT * FROM battle_teams WHERE seq < $1 AND p1 <> {AI} ORDER BY seq DESC LIMIT {limit}"), vec![json!(before)])?;
             v["rows"].as_array().cloned().ok_or("the database sent no rows")?
         }
         _ => {
             let path = std::path::Path::new(&std::env::var("MPPVP_DATA").unwrap_or_else(|_| "data/game_data.json".into())).with_file_name("local_db.json");
             let v: Value = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
-            v["battle_teams"].as_array().into_iter().flatten().rev().filter(|b| vi(&b["seq"]) < before).take(limit).cloned().collect()
+            v["battle_teams"].as_array().into_iter().flatten().rev().filter(|b| vi(&b["seq"]) < before && vi(&b["p1"]) != AI).take(limit).cloned().collect()
         }
     };
     Ok(rows.iter().map(|r| json!({"seq": vi(&r["seq"]), "at": vi(&r["at"]), "kind": vs(&r["kind"]), "p0": vi(&r["p0"]), "p1": vi(&r["p1"]), "winner": vi(&r["winner"]),

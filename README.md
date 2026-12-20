@@ -36,7 +36,7 @@ admin (locked to the account, so nobody can take the name later): sign up first,
 (then redeploy). The admin page asks for your password again and locks after 30 unused minutes. Admin tools: search players, see their matches, ban/unban (with reason,
 bans end their sessions), delete an account for good (its past matches stay), reset or set rating, void one match or all of a player's
 matches. Every admin action is logged. Both teams of every battle (ranked, friendly, vs AI) are recorded when it ends, with all
-build choices and final stats; the admin page shows the latest and downloads them all as CSV or JSON. Guests are not
+build choices and final stats; the admin page shows the latest and downloads them all as CSV or JSON, leaving out vs AI battles. Guests are not
 named, and deleting an account takes its name off its battles.
 
 ## Security
