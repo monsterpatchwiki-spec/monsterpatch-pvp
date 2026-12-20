@@ -54,7 +54,7 @@ function fitRows(rows, wanted, loose) {
   return Object.fromEntries(Object.entries(owner).map(([lv, i]) => [lv, wanted[i]]));
 }
 
-/// a squad entry (imported file) -> model, filling any row the file doesn't decide with its first option
+/// a squad entry (imported file) -> model; anything the file doesn't decide stays blank
 function squadToModel(s, i) {
   const name = String(s.mon || '').replace(/^\S*\d\S*\s+/, '').trim();
   const e = entryByKey(s.sparkle ? `${name} (Sparkly)` : name);
@@ -69,7 +69,7 @@ function squadToModel(s, i) {
   let start = passives.find(p => e.growth.startPassives.includes(p));
   let rest = passives.filter(p => p !== start);
   let fit = fitRows(rows.filter(r => r.kind === 'passive'), rest);
-  if (!start || !fit) {
+  if (!fit) {   // (no starting passive and everything fits the rows: it was left blank)
     for (const p of passives) {
       const f = fitRows(rows.filter(r => r.kind === 'passive'), passives.filter(x => x !== p));
       if (f) { start = p; fit = f; break; }
@@ -81,33 +81,32 @@ function squadToModel(s, i) {
   }
   Object.assign(picks, fit);
   const pts = [];
-  for (const st of STATS) for (let k = 0; k < (+((s.stats || {})[st] || {}).growth || 0); k++) pts.push(st);
+  for (const st of STATS) for (let k = 0; k < Math.min(10, +((s.stats || {})[st] || {}).growth || 0); k++) pts.push(st);
   Object.assign(picks, fitRows(rows.filter(r => r.kind === 'stat'), pts) || {});
-  // stat rows the file leaves empty stay empty (unspent growth points)
-  for (const r of rows) if (!picks[r.level] && r.kind !== 'stat') picks[r.level] = rowOpts(r)[0];
   const vibe = String(s.vibe || '').split(/\s/)[0];
   return {
     key: e.key, nick: String(s.nickname || '').slice(0, 20), slot: +s.slot || DEFAULT_SLOTS[i], item: up(s.item) === 'NONE' ? '' : up(s.item),
-    vibe: DEX.vibes.some(v => v.name === vibe) ? vibe : '', start: start || e.growth.startPassives[0], picks,
+    vibe: DEX.vibes.some(v => v.name === vibe) ? vibe : '', start: start || '', picks,
     moves: moves.filter(m => learnedMoves(e, { picks }).includes(m)).slice(0, 4),
     grades: Object.fromEntries(STATS.map(st => [st, GRADES[((s.stats || {})[st] || {}).grade] ? s.stats[st].grade : 'S'])),
   };
 }
 
+/// a newly picked MoN: no moves, passives, item, vibe or growth points yet
 function newModel(e, slot) {
-  const picks = {};
-  for (const r of e.growth.rows) picks[r.level] = r.kind === 'stat' ? r.options[0] : rowOpts(r)[0];
-  const m = { key: e.key, slot, item: '', vibe: '', start: e.growth.startPassives[0], picks, moves: [], grades: Object.fromEntries(STATS.map(s => [s, 'S'])) };
-  m.moves = learnedMoves(e, m).slice(0, 4);
-  return m;
+  return { key: e.key, slot, item: '', vibe: '', start: '', picks: {}, moves: [], grades: Object.fromEntries(STATS.map(s => [s, 'S'])) };
 }
 
 const pickR = a => a[Math.floor(Math.random() * a.length)];
 /// a random legal build (one pick per row, 4 of the learned moves, mostly damage moves)
 function randomModel(e, slot) {
   const m = newModel(e, slot);
-  for (const r of e.growth.rows) m.picks[r.level] = r.kind === 'stat' ? pickR(r.options) : pickR(rowOpts(r));
-  m.start = pickR(e.growth.startPassives);
+  for (const r of e.growth.rows) {
+    const used = Object.values(m.picks), fresh = rowOpts(r).filter(x => !used.includes(x));   // no move or passive twice
+    m.picks[r.level] = r.kind === 'stat' ? pickR(r.options) : pickR(fresh.length ? fresh : rowOpts(r));
+  }
+  const own = e.growth.startPassives, fresh = own.filter(p => !rowPassives(e, m).includes(p));
+  m.start = pickR(fresh.length ? fresh : own);   // not the same passive twice
   const learned = learnedMoves(e, m).sort(() => Math.random() - .5);
   const dmg = learned.filter(x => DEX.moves[x] && DEX.moves[x].type === 'Damage');
   const rest = learned.filter(x => !dmg.includes(x));
@@ -162,7 +161,7 @@ function gameUpdateNote(saved) {
     const gone = [...(s.moves || []).filter(x => x && !(now.moves || []).map(up).includes(up(x))), ...(s.passives || []).filter(x => x && !(now.passives || []).map(up).includes(up(x)))];
     if (gone.length) out.push(`${m.key} lost ${gone.map(up).join(', ')}`);
   });
-  return out.length ? `This team no longer fits the level-up rows: ${out.join('; ')}. Check the new picks, then press SAVE TEAM.` : '';
+  return out.length ? `This team no longer fits the level-up rows: ${out.join('; ')}. Pick something new, then press SAVE TEAM.` : '';
 }
 function bSave() {
   const t = activeTeam();
@@ -288,13 +287,13 @@ function tbSlot(slot) {
   }).join('');
   // ---- passives: 1 = starting passive, 2-4 = the passive rows
   const so = startOptions(e, slot);
-  let startList = barLabel('STARTING PASSIVES') + so.own.map(x => ddItem(`data-tb="start" data-slot="${slot}" data-v="${esc(x)}"`, esc(x))).join('');
+  let startList = ddItem(`data-tb="start" data-slot="${slot}" data-v=""`, 'Clear') + barLabel('STARTING PASSIVES') + so.own.map(x => ddItem(`data-tb="start" data-slot="${slot}" data-v="${esc(x)}"`, esc(x))).join('');
   if (so.bred.length) startList += `<div class="tb-egg">BRED PASSIVES</div>` + so.bred.map(x => ddItem(`data-tb="start" data-slot="${slot}" data-v="${esc(x)}"`, esc(x))).join('');
   const passRows = e.growth.rows.filter(r => r.kind === 'passive');
   const pbox = (k, label, cur, list) => `<div><div class="tb-dd"><div class="tb-pick" data-tb="toggle" data-id="${id('ps' + k)}"><span>${esc(cur || label)}</span><small>${esc(label)}</small></div>
       <div class="tb-list${open('ps' + k)}" id="${id('ps' + k)}">${list}</div></div>${cur ? passiveDesc(cur) : ''}</div>`;
   const passBoxes = pbox(0, 'Starting passive', m.start, startList) + passRows.map((r, k) =>
-    pbox(k + 1, `Lv ${r.level}`, m.picks[r.level], barLabel(`LV ${r.level}`) + rowOpts(r).map(x => ddItem(`data-tb="pass" data-slot="${slot}" data-lv="${r.level}" data-v="${esc(x)}"`, esc(x))).join(''))).join('');
+    pbox(k + 1, `Lv ${r.level}`, m.picks[r.level], ddItem(`data-tb="pass" data-slot="${slot}" data-lv="${r.level}" data-v=""`, 'Clear') + barLabel(`LV ${r.level}`) + rowOpts(r).map(x => ddItem(`data-tb="pass" data-slot="${slot}" data-lv="${r.level}" data-v="${esc(x)}"`, esc(x))).join(''))).join('');
   // ---- stats: grade, growth (always a legal layout on the stat rows), bar, value
   const st = statsOf(e, m), g = growthOf(e, m), total = STATS.reduce((a, s) => a + g[s], 0);
   const statRows = e.growth.rows.filter(r => r.kind === 'stat').length;
@@ -423,8 +422,8 @@ document.addEventListener('change', ev => {
   if (act === 'sparkle') {
     const other = entryByKey(el.checked ? `${e.mon} (Sparkly)` : e.mon);
     if (other) {
-      const n = newModel(other, slot);
-      Object.assign(n, { nick: m.nick, item: m.item, vibe: m.vibe, grades: m.grades });
+      // keep the build (whatever the other version can also have)
+      const n = squadToModel({ ...modelToSquad(m), sparkle: other.sparkly, mon: other.builderName }, 0);
       bModels[bModels.indexOf(m)] = n;
     }
   } else if (act === 'item') m.item = el.value;

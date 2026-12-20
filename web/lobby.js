@@ -116,6 +116,7 @@ function renderTeams() {
     </div></div>`;
   }).join('');
   document.querySelectorAll('.teamview').forEach(v => v.innerHTML = html);
+  modeWarning();
 }
 document.addEventListener('change', ev => {
   if (ev.target.classList.contains('teamSel') || ev.target.id === 'bTeams') {
@@ -170,6 +171,31 @@ $('btnRandom').onclick = async () => {
   tbChanged();
 };
 
+// ------------------------------------------------------------------ ranked modes
+// two ladders, each with its own queue, rating and leaderboard: 0 = restricted (no legendaries), 1 = unrestricted (every MoN)
+const MODES = [{ id: 'restricted', name: 'RESTRICTED' }, { id: 'unrestricted', name: 'UNRESTRICTED' }];
+const LEGENDS = ['Raivern', 'Wrathalisk', 'Lycana'];
+let MODE = localStorage.getItem('mppvp_mode') === '1' ? 1 : 0, lastBoard = null;
+const wld = r => `${r.wins}-${r.losses}-${r.draws}`;
+function modeWarning() {
+  const l = MODE === 0 && teamOut().map(s => (entryOf(s) || {}).mon).find(x => LEGENDS.includes(x));
+  $('modeWarn').textContent = l ? `${l} is a legendary, so this team can't play RESTRICTED.` : '';
+}
+function renderMode() {
+  document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', +b.dataset.mode === MODE));
+  document.querySelectorAll('.modename').forEach(x => { x.textContent = MODES[MODE].name; });
+  if (ME) { const r = ME.rank[MODE]; $('rankedMe').textContent = `Playing as ${ME.name} (rating ${r.rating}, ${wld(r)}).`; }
+  modeWarning();
+  renderBoard();
+}
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('[data-mode]');
+  if (!b) return;
+  MODE = +b.dataset.mode;
+  localStorage.setItem('mppvp_mode', MODE);
+  renderMode();
+});
+
 // ------------------------------------------------------------------ tabs
 function showTab(t) {
   if (t === 'admin' && !(ME && ME.admin)) t = 'ranked';
@@ -200,7 +226,7 @@ document.addEventListener('click', ev => {
 // ------------------------------------------------------------------ account
 function renderAccount() {
   $('acct').innerHTML = ME
-    ? `<a href="#" data-goto="account">${esc(ME.name)}</a> <span class="note">${ME.rating}</span>`
+    ? `<a href="#" data-goto="account">${esc(ME.name)}</a> <span class="note" title="Rating: restricted / unrestricted">${ME.rank[0].rating} / ${ME.rank[1].rating}</span>`
     : `<a href="#" data-goto="account">LOG IN / SIGN UP</a>`;
   $('acctOut').classList.toggle('hidden', !!ME);
   $('acctOut2').classList.toggle('hidden', !!ME);
@@ -211,9 +237,9 @@ function renderAccount() {
   document.querySelectorAll('.guestonly').forEach(x => x.classList.toggle('hidden', !!ME));
   $('lnkForgot').classList.toggle('hidden', !MAIL);
   if (ME) {
-    $('acctInfo').textContent = `${ME.name} · rating ${ME.rating} · ${ME.wins} W / ${ME.losses} L / ${ME.draws} D${ME.admin ? ' · admin' : ''}`;
-    $('rankedMe').textContent = `Playing as ${ME.name} (rating ${ME.rating}, ${ME.wins}-${ME.losses}-${ME.draws}).`;
+    $('acctInfo').textContent = `${ME.name}${ME.admin ? ' (admin)' : ''} · ` + MODES.map((m, i) => `${m.name}: rating ${ME.rank[i].rating}, ${wld(ME.rank[i])}`).join(' · ');
   }
+  renderMode();
 }
 async function refreshMe() {
   try { const r = await api('/api/me'); ME = r.me; MAIL = r.mail; } catch { ME = null; }
@@ -259,7 +285,7 @@ async function queueLoop() {
     v = r.v;
     if (r.game) { queueOn = false; renderQueue(); enterRoom(r.game); return; }
     if (!r.queued) { queueOn = false; break; }
-    $('queueInfo').textContent = `Searching… ${r.waited || 0}s · ${r.inQueue} in the queue`;
+    $('queueInfo').textContent = `Searching ${(MODES[r.mode] || {}).name || ''}… ${r.waited || 0}s · ${r.inQueue} in the queue`;
   }
   WS.stop('queue', { queue: false });
   renderQueue();
@@ -271,7 +297,7 @@ function renderQueue() {
 }
 $('btnQueue').onclick = async () => {
   try {
-    const r = await api('/api/queue/join', { team: teamOut() });
+    const r = await api('/api/queue/join', { team: teamOut(), mode: MODES[MODE].id });
     if (r.room) { enterRoom(r); return; }   // already in a ranked battle: go back to it
     queueOn = true; renderQueue(); $('queueInfo').textContent = 'Searching…'; queueLoop();
   } catch (e) { lobbyMsg(e.message); }
@@ -325,44 +351,102 @@ async function boardLoop() {
     let r;
     try { r = (await WS.next('board', { board: true })) || await api(`/api/leaderboard?v=${v}`); } catch { await sleep(5000); continue; }
     v = r.v;
-    $('boardInfo').textContent = `${r.players} ranked players · ${r.live} battles live · ${r.inQueue} searching${r.myRank ? ` · you are #${r.myRank}` : ''}`;
-    $('boardBody').innerHTML = r.top.length ? r.top.map(u => `<tr class="${u.me ? 'me' : ''}"><td>${u.rank}</td><td>${esc(u.name)}</td><td>${u.rating}</td><td>${u.wins}</td><td>${u.losses}</td><td>${u.draws}</td></tr>`).join('')
-      : '<tr><td colspan="6" class="note">No players yet. Sign up to be the first!</td></tr>';
-    // the small board on the RANKED tab: top 10, plus your own row if you're further down
-    const row = u => `<tr class="${u.me ? 'me' : ''}"><td>${u.rank}</td><td>${esc(u.name)}</td><td>${u.rating}</td><td>${u.wins}-${u.losses}-${u.draws}</td></tr>`;
-    const mineRow = r.top.find(u => u.me);
-    $('miniInfo').textContent = `${r.players} ranked players · ${r.live} live · ${r.inQueue} searching`;
-    $('miniBody').innerHTML = r.top.length ? r.top.slice(0, 10).map(row).join('') + (mineRow && mineRow.rank > 10 ? `<tr><td colspan="4" class="note">…</td></tr>${row(mineRow)}` : '')
-      : '<tr><td colspan="4" class="note">No players yet. Sign up to be the first!</td></tr>';
-    if (ME) { const mine = r.top.find(u => u.me); if (mine && mine.rating !== ME.rating) refreshMe(); }
+    lastBoard = r;
+    renderBoard();
+    if (ME && r.modes.some((m, i) => { const mine = m.top.find(u => u.me); return mine && mine.rating !== ME.rank[i].rating; })) refreshMe();
   }
+}
+/// draw both leaderboard tables for the chosen mode
+function renderBoard() {
+  if (!lastBoard) return;
+  const r = { ...lastBoard.modes[MODE], players: lastBoard.players };
+  $('boardInfo').textContent = `${r.players} ranked players · ${r.live} battles live · ${r.inQueue} searching${r.myRank ? ` · you are #${r.myRank}` : ''}`;
+  $('boardBody').innerHTML = r.top.length ? r.top.map(u => `<tr class="${u.me ? 'me' : ''}"><td>${u.rank}</td><td>${esc(u.name)}</td><td>${u.rating}</td><td>${u.wins}</td><td>${u.losses}</td><td>${u.draws}</td></tr>`).join('')
+    : '<tr><td colspan="6" class="note">No players yet. Sign up to be the first!</td></tr>';
+  // the small board on the RANKED tab: top 10, plus your own row if you're further down
+  const row = u => `<tr class="${u.me ? 'me' : ''}"><td>${u.rank}</td><td>${esc(u.name)}</td><td>${u.rating}</td><td>${u.wins}-${u.losses}-${u.draws}</td></tr>`;
+  const mineRow = r.top.find(u => u.me);
+  $('miniInfo').textContent = `${r.players} ranked players · ${r.live} live · ${r.inQueue} searching`;
+  $('miniBody').innerHTML = r.top.length ? r.top.slice(0, 10).map(row).join('') + (mineRow && mineRow.rank > 10 ? `<tr><td colspan="4" class="note">…</td></tr>${row(mineRow)}` : '')
+    : '<tr><td colspan="4" class="note">No players yet. Sign up to be the first!</td></tr>';
 }
 
 // ------------------------------------------------------------------ admin
 const when = t => new Date(t * 1000).toLocaleString();
+function adminLocked(on) { $('adLock').classList.toggle('hidden', !on); $('adMain').classList.toggle('hidden', on); if (on) for (const x of ['adUsers', 'adMatches', 'adTeams', 'adLog']) $(x).innerHTML = ''; }
+$('adUnlock').onclick = async () => {
+  const password = $('adPass').value;
+  $('adPass').value = '';
+  $('adLockMsg').textContent = '';
+  try { await api('/api/admin/unlock', { password }); adminSearch(); } catch (e) { $('adLockMsg').textContent = e.message; }
+};
+$('adPass').onkeydown = e => { if (e.key === 'Enter') $('adUnlock').click(); };
 async function adminSearch() {
   try {
     const r = await api(`/api/admin/users?q=${encodeURIComponent($('adQ').value.trim())}`);
-    $('adUsers').innerHTML = r.users.map(u => `<tr class="${u.banned ? 'banned' : ''}"><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${u.rating}</td><td>${u.wins}-${u.losses}-${u.draws}</td>
-      <td>${esc(u.ip)}${u.ipBanned ? ' (blocked)' : ''}</td><td>${u.banned ? 'BANNED' + (u.reason ? ': ' + esc(u.reason) : '') : 'ok'}</td>
+    adminLocked(false);
+    $('adUsers').innerHTML = r.users.map(u => `<tr class="${u.banned ? 'banned' : ''}"><td>${esc(u.name)}</td><td>${esc(u.email)}</td>${u.rank.map(r => `<td style="white-space:nowrap">${r.rating} (${wld(r)})</td>`).join('')}
+      <td>${u.banned ? 'BANNED' + (u.reason ? ': ' + esc(u.reason) : '') : 'ok'}</td>
       <td class="acts"><button class="btn small" data-ad="matches" data-u="${esc(u.name)}">MATCHES</button>
       ${u.banned ? `<button class="btn small" data-ad="unban" data-u="${esc(u.name)}">UNBAN</button>` : `<button class="btn small danger" data-ad="ban" data-u="${esc(u.name)}">BAN</button>`}
       <button class="btn small" data-ad="reset_rating" data-u="${esc(u.name)}">RESET RATING</button>
       <button class="btn small" data-ad="set_rating" data-u="${esc(u.name)}">SET RATING</button>
       <button class="btn small" data-ad="void_all" data-u="${esc(u.name)}">VOID ALL GAMES</button>
-      <button class="btn small danger" data-ad="delete" data-u="${esc(u.name)}">DELETE</button></td></tr>`).join('') || '<tr><td colspan="7" class="note">No players found.</td></tr>';
+      <button class="btn small danger" data-ad="delete" data-u="${esc(u.name)}">DELETE</button></td></tr>`).join('') || '<tr><td colspan="6" class="note">No players found.</td></tr>';
     adminMatches('');
+    adminTeams().catch(e => { $('adTeams').innerHTML = `<tr><td colspan="5" class="note">${esc(e.message)}</td></tr>`; });
     const l = await api('/api/admin/log');
     $('adLog').innerHTML = l.log.map(x => `<div>${when(x.at)} · ${esc(x.admin)} · ${esc(x.action)} · ${esc(x.detail)}</div>`).join('') || 'Nothing yet.';
-  } catch (e) { lobbyMsg(e.message); }
+  } catch (e) { if (e.message === 'admin locked') adminLocked(true); else lobbyMsg(e.message); }
 }
 async function adminMatches(user) {
   const r = await api(`/api/admin/matches?user=${encodeURIComponent(user)}`);
   $('adMatchTitle').textContent = user ? `Ranked matches of ${user}` : 'Recent ranked matches';
-  $('adMatches').innerHTML = r.matches.map(m => `<tr class="${m.voided ? 'banned' : ''}"><td>${m.id}</td><td>${when(m.at)}</td><td>${esc(m.p0)}</td><td>${esc(m.p1)}</td>
+  $('adMatches').innerHTML = r.matches.map(m => `<tr class="${m.voided ? 'banned' : ''}"><td>${m.id}</td><td>${when(m.at)}</td><td>${MODES[m.mode].name.toLowerCase()}</td><td>${esc(m.p0)}</td><td>${esc(m.p1)}</td>
     <td>${m.winner === -1 ? 'draw' : esc(m.winner === 0 ? m.p0 : m.p1) + ' won'} (${esc(m.how)})</td><td>${m.d0 > 0 ? '+' : ''}${m.d0} / ${m.d1 > 0 ? '+' : ''}${m.d1}</td>
-    <td>${m.voided ? 'voided' : `<button class="btn small" data-ad="void_match" data-m="${m.id}">VOID</button>`}</td></tr>`).join('') || '<tr><td colspan="7" class="note">No matches.</td></tr>';
+    <td>${m.voided ? 'voided' : `<button class="btn small" data-ad="void_match" data-m="${m.id}">VOID</button>`}</td></tr>`).join('') || '<tr><td colspan="8" class="note">No matches.</td></tr>';
 }
+const ST6 = ['HP', 'ATK', 'MAG', 'DEF', 'RES', 'SPD'];
+const battleResult = b => b.winner === -2 ? 'unfinished' : b.winner === -1 ? 'draw' : `side ${b.winner + 1} won (${b.how})`;
+async function adminTeams() {
+  const r = await api('/api/admin/battles?limit=25');
+  const team = (who, t) => `<b>${esc(who)}</b>` + (t || []).map(m => `<details><summary>${esc(m.mon)}</summary>Slot ${m.slot} · ${esc(m.item || 'no item')} · ${esc(m.vibe || 'no vibe')}<br>
+    Moves: ${esc(m.moves.join(', '))}<br>Passives: ${esc(m.passives.join(', ') || 'none')}<br>${ST6.map(s => `${s} ${m.stats[s].final} (${m.stats[s].grade}, +${m.stats[s].growth})`).join(' · ')}</details>`).join('');
+  $('adTeams').innerHTML = r.battles.map(b => `<tr><td>${when(b.at)}</td><td>${esc(b.kind)}</td><td>${team(b.p0, b.teams[0])}</td><td>${team(b.p1, b.teams[1])}</td><td>${esc(battleResult(b))}</td></tr>`).join('')
+    || '<tr><td colspan="5" class="note">No battles recorded yet.</td></tr>';
+}
+async function allBattles() {
+  const all = [];
+  for (let before = '', page; ; before = page[page.length - 1].seq) {
+    page = (await api(`/api/admin/battles?before=${before}`)).battles;
+    all.push(...page);
+    $('adTeamInfo').textContent = `${all.length} battles...`;
+    if (page.length < 200) return all;
+  }
+}
+/// one row per MoN, for Excel / Google Sheets
+function battlesCsv(all) {
+  const q = x => { const s = String(x ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const rows = [['battle', 'date', 'type', 'side', 'player', 'result', 'how', 'mon', 'slot', 'item', 'vibe', 'move 1', 'move 2', 'move 3', 'move 4', 'passives',
+    ...ST6.map(s => `${s} growth`), ...ST6.map(s => `${s} grade`), ...ST6.map(s => `${s} final`)]];
+  for (const b of all) b.teams.forEach((t, s) => (t || []).forEach(m => rows.push([b.seq, new Date(b.at * 1000).toISOString(), b.kind, s + 1, s ? b.p1 : b.p0,
+    b.winner === -2 ? 'unfinished' : b.winner === -1 ? 'draw' : b.winner === s ? 'win' : 'loss', b.how, m.mon, m.slot, m.item, m.vibe, ...[0, 1, 2, 3].map(i => m.moves[i]), m.passives.join(' / '),
+    ...ST6.map(x => m.stats[x].growth), ...ST6.map(x => m.stats[x].grade), ...ST6.map(x => m.stats[x].final)])));
+  return rows.map(r => r.map(q).join(',')).join('\r\n');
+}
+async function downloadTeams(ext, make, type) {
+  try {
+    const all = await allBattles();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([make(all)], { type }));
+    a.download = `pvp_teams_${new Date().toISOString().slice(0, 10)}.${ext}`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    $('adTeamInfo').textContent = `${all.length} battles`;
+  } catch (e) { $('adTeamInfo').textContent = e.message; }
+}
+$('adCsv').onclick = () => downloadTeams('csv', battlesCsv, 'text/csv');
+$('adJson').onclick = () => downloadTeams('json', a => JSON.stringify(a, null, 1), 'application/json');
 $('adSearch').onclick = adminSearch;
 $('adQ').onkeydown = e => { if (e.key === 'Enter') adminSearch(); };
 document.addEventListener('click', async ev => {
@@ -371,24 +455,31 @@ document.addEventListener('click', async ev => {
   const action = b.dataset.ad, user = b.dataset.u || '';
   if (action === 'matches') return adminMatches(user).catch(e => lobbyMsg(e.message));
   const body = { action, user };
+  if (action === 'reset_rating' || action === 'set_rating') {
+    const l = prompt(`${action === 'set_rating' ? 'Set' : 'Reset'} ${user}'s rating on which ladder?\n1 = restricted, 2 = unrestricted`, String(MODE + 1));
+    if (l === null) return;
+    if (!['1', '2'].includes(l.trim())) return lobbyMsg('Type 1 or 2.');
+    body.mode = l.trim() - 1;
+  }
   if (action === 'ban') {
     const reason = prompt(`Ban ${user}? Reason (shown to them when they try to log in):`, 'cheating');
     if (reason === null) return;
     body.reason = reason;
-    body.ipBan = confirm(`Also block new sign-ups from ${user}'s last IP address?`);
+  } else if (action === 'reset_rating') {
+    if (!confirm(`Reset ${user}'s ${MODES[body.mode].name.toLowerCase()} rating and record?`)) return;
   } else if (action === 'set_rating') {
     const r = prompt(`New rating for ${user}:`, '1000');
     if (r === null) return;
     body.rating = +r;
   } else if (action === 'delete') {
-    const t = prompt(`Delete ${user} for good? The account and its saved teams are removed, and this can't be undone. No IP is blocked. Type the name to confirm:`);
+    const t = prompt(`Delete ${user} for good? The account and its saved teams are removed, and this can't be undone. Type the name to confirm:`);
     if (t === null) return;
     body.confirm = t.trim();
   } else if (action === 'void_match') {
     if (!confirm(`Void match ${b.dataset.m}? Both players' rating change and win/loss are undone.`)) return;
     body.match = +b.dataset.m;
   } else if (!confirm(`${action.replace(/_/g, ' ')}: ${user}?`)) return;
-  try { const r = await api('/api/admin', body); lobbyMsg(r.done, true); adminSearch(); } catch (e) { lobbyMsg(e.message); }
+  try { const r = await api('/api/admin', body); lobbyMsg(r.done, true); adminSearch(); } catch (e) { if (e.message === 'admin locked') adminLocked(true); else lobbyMsg(e.message); }
 });
 
 // ------------------------------------------------------------------ boot

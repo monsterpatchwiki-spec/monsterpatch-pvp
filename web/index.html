@@ -29,6 +29,8 @@
     <div class="col">
     <div class="panel">
       <h2>RANKED</h2>
+      <p class="note">Each mode has its own rating and leaderboard.</p>
+      <div class="aipick modepick"><button class="btn" data-mode="0"><b>RESTRICTED</b><span>No legendaries (Raivern, Wrathalisk, Lycana).</span></button><button class="btn" data-mode="1"><b>UNRESTRICTED</b><span>Every MoN is allowed, legendaries too.</span></button></div>
       <div id="rankedOut">
         <p>Ranked needs an account so your wins count on the leaderboard.</p>
         <div class="row"><button class="btn big" data-goto="account">LOG IN / SIGN UP</button></div>
@@ -37,11 +39,12 @@
         <p id="rankedMe"></p>
         <div class="row"><button class="btn big" id="btnQueue">FIND MATCH</button><button class="btn hidden" id="btnUnqueue">CANCEL</button></div>
         <p id="queueInfo" class="note"></p>
+        <p id="modeWarn" class="msg"></p>
         <p class="note">You're matched with someone near your rating; the range widens the longer you wait. Each move has a 45 second clock, and running out loses the battle.</p>
       </div>
     </div>
     <div class="panel">
-      <h2>LEADERBOARD <span class="live">● LIVE</span></h2>
+      <h2>LEADERBOARD: <span class="modename"></span> <span class="live">● LIVE</span></h2>
       <p id="miniInfo" class="note"></p>
       <table class="board"><thead><tr><th>#</th><th>Player</th><th>Rating</th><th>W-L-D</th></tr></thead><tbody id="miniBody"></tbody></table>
       <button class="btn small" data-goto="board">FULL LEADERBOARD</button>
@@ -112,6 +115,7 @@
   <section class="tab hidden" id="tab-board">
     <div class="panel wide">
       <h2>LEADERBOARD <span class="live">● LIVE</span></h2>
+      <div class="aipick modepick"><button class="btn" data-mode="0"><b>RESTRICTED</b><span>No legendaries (Raivern, Wrathalisk, Lycana).</span></button><button class="btn" data-mode="1"><b>UNRESTRICTED</b><span>Every MoN is allowed, legendaries too.</span></button></div>
       <p id="boardInfo" class="note"></p>
       <table class="board"><thead><tr><th>#</th><th>Player</th><th>Rating</th><th>W</th><th>L</th><th>D</th></tr></thead><tbody id="boardBody"></tbody></table>
     </div>
@@ -169,12 +173,23 @@
   <section class="tab hidden" id="tab-admin">
     <div class="panel wide">
       <h2>ADMIN</h2>
-      <div class="row"><input id="adQ" placeholder="Search name, email or IP"><button class="btn" id="adSearch">SEARCH</button></div>
-      <table class="board"><thead><tr><th>Player</th><th>Email</th><th>Rating</th><th>W-L-D</th><th>Last IP</th><th>Status</th><th></th></tr></thead><tbody id="adUsers"></tbody></table>
+      <div id="adLock" class="form">
+        <p>Type your password again to open the admin tools. They lock after 30 minutes without use.</p>
+        <input id="adPass" type="password" placeholder="Your password" autocomplete="current-password">
+        <button class="btn big" id="adUnlock">UNLOCK</button>
+        <p class="msg" id="adLockMsg"></p>
+      </div>
+      <div id="adMain" class="hidden">
+      <div class="row"><input id="adQ" placeholder="Search name or email"><button class="btn" id="adSearch">SEARCH</button></div>
+      <table class="board"><thead><tr><th>Player</th><th>Email</th><th>Restricted</th><th>Unrestricted</th><th>Status</th><th></th></tr></thead><tbody id="adUsers"></tbody></table>
       <h3 id="adMatchTitle">Recent ranked matches</h3>
-      <table class="board"><thead><tr><th>#</th><th>When</th><th>Side 1</th><th>Side 2</th><th>Result</th><th>Rating</th><th></th></tr></thead><tbody id="adMatches"></tbody></table>
+      <table class="board"><thead><tr><th>#</th><th>When</th><th>Mode</th><th>Side 1</th><th>Side 2</th><th>Result</th><th>Rating</th><th></th></tr></thead><tbody id="adMatches"></tbody></table>
+      <h3>Teams used (every battle: ranked, friendly and vs AI)</h3>
+      <div class="row"><button class="btn" id="adCsv">DOWNLOAD SPREADSHEET (CSV)</button><button class="btn" id="adJson">DOWNLOAD JSON</button><span id="adTeamInfo" class="note"></span></div>
+      <table class="board"><thead><tr><th>When</th><th>Type</th><th>Side 1</th><th>Side 2</th><th>Result</th></tr></thead><tbody id="adTeams"></tbody></table>
       <h3>Admin log</h3>
       <div id="adLog" class="note"></div>
+      </div>
     </div>
   </section>
 </main>

@@ -135,7 +135,7 @@ struct Subs {
     queue_v: u64,
     queue_sent: Option<Instant>,
     board: bool,
-    board_key: (u64, usize, usize),
+    board_key: (u64, crate::Counts),
     /// something changed: send everything subscribed again (a new subscription)
     dirty: bool,
 }
@@ -183,7 +183,7 @@ pub fn serve(mut s: TcpStream, r: BufReader<TcpStream>, req: Req, key: &str) {
                         }
                         if let Some(b) = m.get("board").and_then(|b| b.as_bool()) {
                             g.board = b;
-                            g.board_key = (0, usize::MAX, usize::MAX);
+                            g.board_key = (0, [(usize::MAX, 0); 2]);
                         }
                         g.dirty = true;
                         drop(g);
@@ -203,6 +203,10 @@ pub fn serve(mut s: TcpStream, r: BufReader<TcpStream>, req: Req, key: &str) {
     // writer: wake on any lobby change (and at least every second for the leaderboard), push what changed
     let mut last_ping = Instant::now();
     while !closed.load(Ordering::SeqCst) {
+        // logged out, banned, deleted or password changed: the open socket ends too
+        if uid.is_some() && req.user().is_none() {
+            break;
+        }
         let mut out: Vec<String> = Vec::new();
         {
             let mut lb = lobby();
@@ -254,13 +258,12 @@ pub fn serve(mut s: TcpStream, r: BufReader<TcpStream>, req: Req, key: &str) {
             }
             // leaderboard: accounts version, queue size and live battles
             if g.board {
-                let in_queue = lb.queue.len();
-                let live = lb.rooms.values().filter(|r| r.ranked && r.over.is_none()).count();
+                let counts = crate::ladder_counts(&lb);
                 drop(lb);
                 let dv = crate::db().version;
-                if (dv, in_queue, live) != g.board_key {
-                    g.board_key = (dv, in_queue, live);
-                    let mut msg = crate::board_json(uid, in_queue, live);
+                if (dv, counts) != g.board_key {
+                    g.board_key = (dv, counts);
+                    let mut msg = crate::board_json(uid, counts);
                     msg["t"] = json!("board");
                     out.push(msg.to_string());
                 }

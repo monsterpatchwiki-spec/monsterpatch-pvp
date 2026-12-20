@@ -8,7 +8,7 @@
 //! SHA-256 hash is stored, so a copy of the database can't be used to log in.
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -17,25 +17,40 @@ pub const START_RATING: f64 = 1000.0;
 pub const SESSION_DAYS: i64 = 30;
 const RESET_MINUTES: i64 = 60;
 
+/// the two ranked ladders: each has its own queue, ratings, records and leaderboard
+pub const RESTRICTED: usize = 0;
+pub const UNRESTRICTED: usize = 1;
+pub const MODE_NAMES: [&str; 2] = ["restricted", "unrestricted"];
+
+/// a player's standing on one ladder
+#[derive(Clone, Debug)]
+pub struct Rank {
+    pub rating: f64,
+    pub wins: i64,
+    pub losses: i64,
+    pub draws: i64,
+}
+impl Rank {
+    pub const NEW: Rank = Rank { rating: START_RATING, wins: 0, losses: 0, draws: 0 };
+}
+
 #[derive(Clone, Debug)]
 pub struct User {
     pub id: i64,
     pub name: String,
     pub email: String,
     pub pw: String,
-    pub rating: f64,
-    pub wins: i64,
-    pub losses: i64,
-    pub draws: i64,
+    /// [RESTRICTED, UNRESTRICTED]
+    pub rank: [Rank; 2],
     pub banned: bool,
     pub ban_reason: String,
     pub created: i64,
-    pub last_ip: String,
 }
 
 #[derive(Clone, Debug)]
 pub struct Match {
     pub id: i64,
+    pub mode: usize,
     pub p: [i64; 2],
     /// 0 / 1 = that side won, -1 = draw
     pub winner: i32,
@@ -46,6 +61,26 @@ pub struct Match {
     pub how: String,
 }
 
+/// a finished battle of any kind with both full teams (admin page: TEAMS USED)
+#[derive(Clone, Debug)]
+pub struct BattleRec {
+    pub id: String,
+    pub at: i64,
+    /// "ranked restricted", "ranked unrestricted", "friendly", "princess ai" or "game ai"
+    pub kind: String,
+    /// account ids; GUEST, AI or DELETED when there is no account
+    pub p: [i64; 2],
+    /// 0 / 1 = that side won, -1 = draw, -2 = never finished
+    pub winner: i32,
+    pub how: String,
+    /// both teams as JSON text: [[mon, ...], [mon, ...]]
+    pub teams: String,
+}
+const KEEP_BATTLES: i64 = 50_000;
+pub const GUEST: i64 = 0;
+pub const AI: i64 = -1;
+pub const DELETED: i64 = -2;
+
 #[derive(Default)]
 pub struct Db {
     pub users: HashMap<i64, User>,
@@ -53,7 +88,6 @@ pub struct Db {
     pub sessions: HashMap<String, (i64, i64)>,
     pub resets: HashMap<String, (i64, i64)>,
     pub matches: Vec<Match>,
-    pub banned_ips: HashSet<String>,
     /// each account's saved teams (the page's team list, as JSON text)
     pub teams: HashMap<i64, String>,
     pub next_uid: i64,
@@ -88,11 +122,12 @@ pub enum Op {
     Reset(String, i64, i64),
     DelReset(String),
     Match(Match),
-    BanIp(String),
-    UnbanIp(String),
     AdminLog(String, String, String),
     Teams(i64, String),
     DelTeams(i64),
+    Battle(BattleRec),
+    /// a deleted account's battles keep the teams but not who played them
+    ForgetBattles(i64),
 }
 
 pub struct Store {
@@ -184,9 +219,21 @@ pub fn valid_email(e: &str) -> Result<(), String> {
     let ok = e.len() <= 254 && !e.contains(char::is_whitespace) && e.split_once('@').is_some_and(|(a, d)| !a.is_empty() && d.contains('.') && !d.starts_with('.') && !d.ends_with('.') && !d.contains('@'));
     if ok { Ok(()) } else { Err("that email address doesn't look right".into()) }
 }
+/// the passwords guessed first in every attack
+const COMMON: &[&str] = &["password", "password1", "password12", "password123", "password1234", "passw0rd", "p@ssw0rd", "p@ssword", "12345678", "123456789",
+    "1234567890", "0123456789", "87654321", "987654321", "0987654321", "11223344", "12341234", "123123123", "1q2w3e4r", "1q2w3e4r5t", "1qaz2wsx", "qwertyui", "qwertyuiop", "qwerty12",
+    "qwerty123", "qwerty1234", "asdfghjk", "asdfghjkl", "zxcvbnm1", "abcdefgh", "abcd1234", "abc12345", "abc123456", "a1b2c3d4", "iloveyou", "iloveyou1", "sunshine", "princess",
+    "princess1", "football", "football1", "baseball", "superman", "superman1", "batman123", "trustno1", "letmein1", "letmein123", "welcome1", "welcome123", "admin123", "admin1234",
+    "administrator", "computer", "internet", "starwars", "pokemon1", "pokemon123", "dragon123", "monkey123", "michael1", "charlie1", "jennifer", "whatever", "changeme", "changeme1",
+    "minecraft", "monsterpatch", "monsterpatch1", "monsterpatch123"];
 pub fn valid_password(p: &str) -> Result<(), String> {
     if p.chars().count() < 8 || p.len() > 128 {
         return Err("passwords are 8-128 characters".into());
+    }
+    let l = p.to_lowercase();
+    let first = l.chars().next();
+    if COMMON.contains(&l.as_str()) || l.chars().all(|c| Some(c) == first) {
+        return Err("that password is too common, pick something harder to guess".into());
     }
     Ok(())
 }
@@ -218,17 +265,18 @@ pub fn elo(r: [f64; 2], winner: i32) -> [f64; 2] {
     [d, -d]
 }
 
-pub fn record_match(db: &mut Db, p: [i64; 2], winner: i32, how: &str) -> Match {
-    let r = [db.users[&p[0]].rating, db.users[&p[1]].rating];
+pub fn record_match(db: &mut Db, mode: usize, p: [i64; 2], winner: i32, how: &str) -> Match {
+    let r = [db.users[&p[0]].rank[mode].rating, db.users[&p[1]].rank[mode].rating];
     let delta = elo(r, winner);
     for s in 0..2 {
         let u = db.users.get_mut(&p[s]).unwrap();
-        u.rating += delta[s];
-        match winner { -1 => u.draws += 1, w if w == s as i32 => u.wins += 1, _ => u.losses += 1 }
+        let k = &mut u.rank[mode];
+        k.rating += delta[s];
+        match winner { -1 => k.draws += 1, w if w == s as i32 => k.wins += 1, _ => k.losses += 1 }
         send(Op::User(u.clone()));
     }
     db.next_mid += 1;
-    let m = Match { id: db.next_mid, p, winner, delta, at: now(), voided: false, how: how.to_string() };
+    let m = Match { id: db.next_mid, mode, p, winner, delta, at: now(), voided: false, how: how.to_string() };
     db.matches.push(m.clone());
     send(Op::Match(m.clone()));
     db.version += 1;
@@ -245,8 +293,9 @@ pub fn void_match(db: &mut Db, id: i64) -> Result<(), String> {
     let m = m.clone();
     for s in 0..2 {
         if let Some(u) = db.users.get_mut(&m.p[s]) {
-            u.rating -= m.delta[s];
-            match m.winner { -1 => u.draws -= 1, w if w == s as i32 => u.wins -= 1, _ => u.losses -= 1 }
+            let k = &mut u.rank[m.mode];
+            k.rating -= m.delta[s];
+            match m.winner { -1 => k.draws -= 1, w if w == s as i32 => k.wins -= 1, _ => k.losses -= 1 }
             send(Op::User(u.clone()));
         }
     }
@@ -278,23 +327,29 @@ pub fn end_sessions_of(db: &mut Db, uid: i64) {
 /// Its matches stay, so opponents keep their rating and record; it shows as "?" in match lists.
 pub fn delete_user(db: &mut Db, uid: i64) {
     end_sessions_of(db, uid);
-    let resets: Vec<String> = db.resets.iter().filter(|(_, (u, _))| *u == uid).map(|(h, _)| h.clone()).collect();
-    for h in resets {
-        db.resets.remove(&h);
-        send(Op::DelReset(h));
-    }
+    drop_resets(db, uid);
     if db.teams.remove(&uid).is_some() {
         send(Op::DelTeams(uid));
     }
     if db.users.remove(&uid).is_some() {
         send(Op::DelUser(uid));
+        send(Op::ForgetBattles(uid));
     }
     db.version += 1;
+}
+/// cancel every unused password-reset link of an account
+pub fn drop_resets(db: &mut Db, uid: i64) {
+    let gone: Vec<String> = db.resets.iter().filter(|(_, (u, _))| *u == uid).map(|(h, _)| h.clone()).collect();
+    for h in gone {
+        db.resets.remove(&h);
+        send(Op::DelReset(h));
+    }
 }
 pub fn new_reset(db: &mut Db, uid: i64) -> String {
     let token = random_hex(32);
     let h = hash_token(&token);
-    db.resets.retain(|_, (u, e)| *u != uid && *e > now());
+    drop_resets(db, uid); // only the newest link works
+    db.resets.retain(|_, (_, e)| *e > now());
     db.resets.insert(h.clone(), (uid, now() + RESET_MINUTES * 60));
     send(Op::Reset(h, uid, now() + RESET_MINUTES * 60));
     token
@@ -366,60 +421,71 @@ fn vs(v: &Value) -> String {
 }
 
 fn user_json(u: &User) -> Value {
-    json!({"id": u.id, "name": u.name, "email": u.email, "pw": u.pw, "rating": u.rating, "wins": u.wins, "losses": u.losses,
-           "draws": u.draws, "banned": u.banned, "ban_reason": u.ban_reason, "created": u.created, "last_ip": u.last_ip})
+    let [n, l] = &u.rank;
+    json!({"id": u.id, "name": u.name, "email": u.email, "pw": u.pw, "rating": l.rating, "wins": l.wins, "losses": l.losses,
+           "draws": l.draws, "nl_rating": n.rating, "nl_wins": n.wins, "nl_losses": n.losses, "nl_draws": n.draws, "banned": u.banned, "ban_reason": u.ban_reason, "created": u.created})
 }
 fn user_from(v: &Value) -> User {
-    User { id: vi(&v["id"]), name: vs(&v["name"]), email: vs(&v["email"]), pw: vs(&v["pw"]), rating: vf(&v["rating"]),
-           wins: vi(&v["wins"]), losses: vi(&v["losses"]), draws: vi(&v["draws"]), banned: vb(&v["banned"]),
-           ban_reason: vs(&v["ban_reason"]), created: vi(&v["created"]), last_ip: vs(&v["last_ip"]) }
+    User { id: vi(&v["id"]), name: vs(&v["name"]), email: vs(&v["email"]), pw: vs(&v["pw"]),
+           rank: [Rank { rating: if v["nl_rating"].is_null() { START_RATING } else { vf(&v["nl_rating"]) }, wins: vi(&v["nl_wins"]), losses: vi(&v["nl_losses"]), draws: vi(&v["nl_draws"]) },
+                  Rank { rating: vf(&v["rating"]), wins: vi(&v["wins"]), losses: vi(&v["losses"]), draws: vi(&v["draws"]) }],
+           banned: vb(&v["banned"]),
+           ban_reason: vs(&v["ban_reason"]), created: vi(&v["created"]) }
 }
 fn match_json(m: &Match) -> Value {
-    json!({"id": m.id, "p0": m.p[0], "p1": m.p[1], "winner": m.winner, "d0": m.delta[0], "d1": m.delta[1], "at": m.at, "voided": m.voided, "how": m.how})
+    json!({"id": m.id, "p0": m.p[0], "p1": m.p[1], "winner": m.winner, "d0": m.delta[0], "d1": m.delta[1], "at": m.at, "voided": m.voided, "how": m.how, "mode": m.mode})
 }
 fn match_from(v: &Value) -> Match {
-    Match { id: vi(&v["id"]), p: [vi(&v["p0"]), vi(&v["p1"])], winner: vi(&v["winner"]) as i32, delta: [vf(&v["d0"]), vf(&v["d1"])],
+    Match { id: vi(&v["id"]), mode: if v["mode"].is_null() { UNRESTRICTED } else { (vi(&v["mode"]) as usize).min(1) }, p: [vi(&v["p0"]), vi(&v["p1"])], winner: vi(&v["winner"]) as i32, delta: [vf(&v["d0"]), vf(&v["d1"])],
             at: vi(&v["at"]), voided: vb(&v["voided"]), how: vs(&v["how"]) }
 }
 
 const SCHEMA: &[&str] = &[
-    "CREATE TABLE IF NOT EXISTS users (id BIGINT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, pw TEXT NOT NULL, rating DOUBLE PRECISION NOT NULL, wins BIGINT NOT NULL, losses BIGINT NOT NULL, draws BIGINT NOT NULL, banned BOOLEAN NOT NULL, ban_reason TEXT NOT NULL, created BIGINT NOT NULL, last_ip TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS users (id BIGINT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, pw TEXT NOT NULL, rating DOUBLE PRECISION NOT NULL, wins BIGINT NOT NULL, losses BIGINT NOT NULL, draws BIGINT NOT NULL, banned BOOLEAN NOT NULL, ban_reason TEXT NOT NULL, created BIGINT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, uid BIGINT NOT NULL, expires BIGINT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS resets (hash TEXT PRIMARY KEY, uid BIGINT NOT NULL, expires BIGINT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS matches (id BIGINT PRIMARY KEY, p0 BIGINT NOT NULL, p1 BIGINT NOT NULL, winner INT NOT NULL, d0 DOUBLE PRECISION NOT NULL, d1 DOUBLE PRECISION NOT NULL, at BIGINT NOT NULL, voided BOOLEAN NOT NULL, how TEXT NOT NULL)",
-    "CREATE TABLE IF NOT EXISTS banned_ips (ip TEXT PRIMARY KEY)",
+    // the first ranked ladder allowed every MoN, so the original columns are the unrestricted ladder
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS nl_rating DOUBLE PRECISION NOT NULL DEFAULT 1000, ADD COLUMN IF NOT EXISTS nl_wins BIGINT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS nl_losses BIGINT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS nl_draws BIGINT NOT NULL DEFAULT 0",
+    "ALTER TABLE matches ADD COLUMN IF NOT EXISTS mode INT NOT NULL DEFAULT 1",
+    // IP addresses used to be kept here; delete them from older databases
+    "ALTER TABLE users DROP COLUMN IF EXISTS last_ip",
+    "DROP TABLE IF EXISTS banned_ips",
     "CREATE TABLE IF NOT EXISTS teams (uid BIGINT PRIMARY KEY, data TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS battle_teams (seq BIGSERIAL PRIMARY KEY, id TEXT NOT NULL UNIQUE, at BIGINT NOT NULL, kind TEXT NOT NULL, p0 BIGINT NOT NULL, p1 BIGINT NOT NULL, winner INT NOT NULL, how TEXT NOT NULL, teams TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS admin_log (at BIGINT NOT NULL, admin TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL)",
 ];
 
 fn op_sql(op: &Op) -> (&'static str, Vec<Value>) {
     match op {
-        Op::User(u) => ("INSERT INTO users (id,name,email,pw,rating,wins,losses,draws,banned,ban_reason,created,last_ip) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT (id) DO UPDATE SET name=$2,email=$3,pw=$4,rating=$5,wins=$6,losses=$7,draws=$8,banned=$9,ban_reason=$10,last_ip=$12",
-                        vec![json!(u.id), json!(u.name), json!(u.email), json!(u.pw), json!(u.rating), json!(u.wins), json!(u.losses), json!(u.draws), json!(u.banned), json!(u.ban_reason), json!(u.created), json!(u.last_ip)]),
+        Op::User(u) => ("INSERT INTO users (id,name,email,pw,rating,wins,losses,draws,banned,ban_reason,created,nl_rating,nl_wins,nl_losses,nl_draws) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT (id) DO UPDATE SET name=$2,email=$3,pw=$4,rating=$5,wins=$6,losses=$7,draws=$8,banned=$9,ban_reason=$10,nl_rating=$12,nl_wins=$13,nl_losses=$14,nl_draws=$15",
+                        vec![json!(u.id), json!(u.name), json!(u.email), json!(u.pw), json!(u.rank[1].rating), json!(u.rank[1].wins), json!(u.rank[1].losses), json!(u.rank[1].draws), json!(u.banned), json!(u.ban_reason), json!(u.created),
+                             json!(u.rank[0].rating), json!(u.rank[0].wins), json!(u.rank[0].losses), json!(u.rank[0].draws)]),
         Op::DelUser(u) => ("DELETE FROM users WHERE id=$1", vec![json!(u)]),
         Op::DelTeams(u) => ("DELETE FROM teams WHERE uid=$1", vec![json!(u)]),
         Op::Session(h, u, e) => ("INSERT INTO sessions (hash,uid,expires) VALUES ($1,$2,$3) ON CONFLICT (hash) DO NOTHING", vec![json!(h), json!(u), json!(e)]),
         Op::DelSession(h) => ("DELETE FROM sessions WHERE hash=$1", vec![json!(h)]),
         Op::Reset(h, u, e) => ("INSERT INTO resets (hash,uid,expires) VALUES ($1,$2,$3) ON CONFLICT (hash) DO NOTHING", vec![json!(h), json!(u), json!(e)]),
         Op::DelReset(h) => ("DELETE FROM resets WHERE hash=$1", vec![json!(h)]),
-        Op::Match(m) => ("INSERT INTO matches (id,p0,p1,winner,d0,d1,at,voided,how) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (id) DO UPDATE SET voided=$8",
-                         vec![json!(m.id), json!(m.p[0]), json!(m.p[1]), json!(m.winner), json!(m.delta[0]), json!(m.delta[1]), json!(m.at), json!(m.voided), json!(m.how)]),
-        Op::BanIp(ip) => ("INSERT INTO banned_ips (ip) VALUES ($1) ON CONFLICT DO NOTHING", vec![json!(ip)]),
-        Op::UnbanIp(ip) => ("DELETE FROM banned_ips WHERE ip=$1", vec![json!(ip)]),
+        Op::Match(m) => ("INSERT INTO matches (id,p0,p1,winner,d0,d1,at,voided,how,mode) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (id) DO UPDATE SET voided=$8",
+                         vec![json!(m.id), json!(m.p[0]), json!(m.p[1]), json!(m.winner), json!(m.delta[0]), json!(m.delta[1]), json!(m.at), json!(m.voided), json!(m.how), json!(m.mode)]),
         Op::Teams(u, t) => ("INSERT INTO teams (uid,data) VALUES ($1,$2) ON CONFLICT (uid) DO UPDATE SET data=$2", vec![json!(u), json!(t)]),
+        Op::Battle(b) => ("INSERT INTO battle_teams (id,at,kind,p0,p1,winner,how,teams) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (id) DO NOTHING",
+                          vec![json!(b.id), json!(b.at), json!(b.kind), json!(b.p[0]), json!(b.p[1]), json!(b.winner), json!(b.how), json!(b.teams)]),
+        Op::ForgetBattles(u) => ("UPDATE battle_teams SET p0 = CASE WHEN p0=$1 THEN -2 ELSE p0 END, p1 = CASE WHEN p1=$1 THEN -2 ELSE p1 END WHERE p0=$1 OR p1=$1", vec![json!(u)]),
         Op::AdminLog(a, act, d) => ("INSERT INTO admin_log (at,admin,action,detail) VALUES ($1,$2,$3,$4)", vec![json!(now()), json!(a), json!(act), json!(d)]),
     }
 }
 
-fn local_snapshot(db: &Db, log: &[Value]) -> Value {
+fn local_snapshot(db: &Db, log: &[Value], battles: &[Value]) -> Value {
     json!({
         "users": db.users.values().map(user_json).collect::<Vec<_>>(),
         "sessions": db.sessions.iter().map(|(h, (u, e))| json!([h, u, e])).collect::<Vec<_>>(),
         "resets": db.resets.iter().map(|(h, (u, e))| json!([h, u, e])).collect::<Vec<_>>(),
         "matches": db.matches.iter().map(match_json).collect::<Vec<_>>(),
-        "banned_ips": db.banned_ips.iter().collect::<Vec<_>>(),
         "teams": db.teams.iter().map(|(u, t)| json!([u, t])).collect::<Vec<_>>(),
         "admin_log": log,
+        "battle_teams": battles,
     })
 }
 
@@ -439,6 +505,7 @@ pub fn init(data_dir: &std::path::Path) {
     };
     let mut db = Db::default();
     let mut log: Vec<Value> = Vec::new();
+    let mut battles: Vec<Value> = Vec::new();
     match &backend {
         Backend::Neon { endpoint, url } => {
             eprintln!("accounts: creating tables");
@@ -462,9 +529,6 @@ pub fn init(data_dir: &std::path::Path) {
             for r in rows("SELECT * FROM teams") {
                 db.teams.insert(vi(&r["uid"]), vs(&r["data"]));
             }
-            for r in rows("SELECT * FROM banned_ips") {
-                db.banned_ips.insert(vs(&r["ip"]));
-            }
             let _ = neon(endpoint, url, &format!("DELETE FROM sessions WHERE expires < {}", now()), vec![]);
             let _ = neon(endpoint, url, &format!("DELETE FROM resets WHERE expires < {}", now()), vec![]);
             println!("accounts: Neon database, {} users", db.users.len());
@@ -486,8 +550,8 @@ pub fn init(data_dir: &std::path::Path) {
                 for t in v["teams"].as_array().into_iter().flatten() {
                     db.teams.insert(vi(&t[0]), vs(&t[1]));
                 }
-                db.banned_ips = v["banned_ips"].as_array().into_iter().flatten().map(vs).collect();
                 log = v["admin_log"].as_array().cloned().unwrap_or_default();
+                battles = v["battle_teams"].as_array().cloned().unwrap_or_default();
             }
             println!("accounts: local file {path} ({} users) - set DATABASE_URL to use Neon", db.users.len());
         }
@@ -498,10 +562,19 @@ pub fn init(data_dir: &std::path::Path) {
     let (tx, rx) = channel::<Op>();
     STORE.set(Store { db: Mutex::new(db), cv: Condvar::new(), tx: Mutex::new(tx) }).ok().expect("init once");
     std::thread::spawn(move || {
-        let mut log = log;
+        let (mut log, mut battles) = (log, battles);
+        let mut saved = 0u32;
         for op in rx {
             match &backend {
                 Backend::Neon { endpoint, url } => {
+                    // keep the newest KEEP_BATTLES recorded battles, so they can never fill up the database
+                    if matches!(op, Op::Battle(_)) {
+                        if saved % 200 == 0 {
+                            let q = format!("DELETE FROM battle_teams WHERE seq <= (SELECT COALESCE(MAX(seq), 0) FROM battle_teams) - {KEEP_BATTLES}");
+                            if let Err(e) = neon(endpoint, url, &q, vec![]) { eprintln!("old battles not removed: {e}"); }
+                        }
+                        saved += 1;
+                    }
                     let (q, p) = op_sql(&op);
                     let mut tries = 0;
                     while let Err(e) = neon(endpoint, url, q, p.clone()) {
@@ -515,7 +588,16 @@ pub fn init(data_dir: &std::path::Path) {
                     if let Op::AdminLog(a, act, d) = &op {
                         log.push(json!({"at": now(), "admin": a, "action": act, "detail": d}));
                     }
-                    let snap = { let db = store().db.lock().unwrap_or_else(|e| e.into_inner()); local_snapshot(&db, &log) };
+                    if let Op::Battle(b) = &op {
+                        battles.push(json!({"seq": battles.len() + 1, "id": b.id, "at": b.at, "kind": b.kind, "p0": b.p[0], "p1": b.p[1],
+                                            "winner": b.winner, "how": b.how, "teams": b.teams}));
+                    }
+                    if let Op::ForgetBattles(u) = &op {
+                        for b in battles.iter_mut() {
+                            for k in ["p0", "p1"] { if vi(&b[k]) == *u { b[k] = json!(DELETED); } }
+                        }
+                    }
+                    let snap = { let db = store().db.lock().unwrap_or_else(|e| e.into_inner()); local_snapshot(&db, &log, &battles) };
                     let tmp = format!("{path}.tmp");
                     if std::fs::write(&tmp, snap.to_string()).is_ok() {
                         let _ = std::fs::rename(&tmp, path);
@@ -524,6 +606,25 @@ pub fn init(data_dir: &std::path::Path) {
             }
         }
     });
+}
+
+/// recorded battles, newest first, older than `before` (a seq number); at most `limit`
+pub fn battles(before: i64, limit: usize) -> Result<Vec<Value>, String> {
+    let rows = match std::env::var("DATABASE_URL") {
+        Ok(url) if !url.is_empty() => {
+            let host = url.split_once("://").map(|x| x.1).unwrap_or("").rsplit_once('@').map(|x| x.1).unwrap_or("")
+                .split(['/', '?', ':']).next().unwrap_or("").to_string();
+            let v = neon(&format!("https://{host}/sql"), &url, &format!("SELECT * FROM battle_teams WHERE seq < $1 ORDER BY seq DESC LIMIT {limit}"), vec![json!(before)])?;
+            v["rows"].as_array().cloned().ok_or("the database sent no rows")?
+        }
+        _ => {
+            let path = std::path::Path::new(&std::env::var("MPPVP_DATA").unwrap_or_else(|_| "data/game_data.json".into())).with_file_name("local_db.json");
+            let v: Value = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+            v["battle_teams"].as_array().into_iter().flatten().rev().filter(|b| vi(&b["seq"]) < before).take(limit).cloned().collect()
+        }
+    };
+    Ok(rows.iter().map(|r| json!({"seq": vi(&r["seq"]), "at": vi(&r["at"]), "kind": vs(&r["kind"]), "p0": vi(&r["p0"]), "p1": vi(&r["p1"]), "winner": vi(&r["winner"]),
+        "how": vs(&r["how"]), "teams": serde_json::from_str::<Value>(&vs(&r["teams"])).unwrap_or(Value::Null)})).collect())
 }
 
 /// the admin log, newest first (Neon: read from the table; local: from the file)

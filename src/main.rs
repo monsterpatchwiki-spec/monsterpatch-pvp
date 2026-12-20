@@ -40,10 +40,15 @@ struct Room {
     teams: [Option<Vec<(&'static Spec, u8)>>; 2],
     owned: Vec<*mut [Spec]>,
     players: [Option<Player>; 2],
+    /// the teams as they are recorded for the admin page, and whether that is done
+    sheets: [Value; 2],
+    recorded: bool,
     vsai: bool,
     /// vs AI: the game's own AI plays instead of the Princess AI (the sim's)
     game_ai: bool,
     ranked: bool,
+    /// ranked: which ladder (accounts::RESTRICTED / UNRESTRICTED)
+    mode: usize,
     rated: bool,
     /// rating changes once a ranked battle is recorded
     result: Value,
@@ -71,7 +76,7 @@ impl Drop for Room {
 }
 impl Room {
     fn new(vsai: bool, ranked: bool) -> Room {
-        Room { battle: None, teams: [None, None], owned: Vec::new(), players: [None, None], vsai, game_ai: false, ranked, rated: false,
+        Room { battle: None, teams: [None, None], owned: Vec::new(), players: [None, None], sheets: [Value::Null, Value::Null], recorded: false, vsai, game_ai: false, ranked, mode: 0, rated: false,
                result: Value::Null, events: Vec::new(), waiting: None, over: None, how: String::new(), deadline: None,
                version: 1, last: Instant::now() }
     }
@@ -86,10 +91,12 @@ impl Room {
 }
 
 struct QEntry {
+    mode: usize,
     uid: i64,
     name: String,
     rating: f64,
     team: Vec<(Spec, u8)>,
+    sheet: Value,
     since: Instant,
     seen: Instant,
 }
@@ -306,6 +313,35 @@ fn parse_team(v: &Value) -> Result<Vec<(Spec, u8)>, String> {
     Ok(out)
 }
 
+/// a team that passed parse_team, written out for the records: every choice plus the final stats
+fn team_sheet(v: &Value, team: &[(Spec, u8)]) -> Value {
+    let used = v.as_array().into_iter().flatten().filter(|s| !s["mon"].as_str().unwrap_or("").trim().is_empty());
+    let list = used.zip(team).map(|(s, (spec, slot))| {
+        let mut passives: Vec<String> = Vec::new();
+        for p in s["passives"].as_array().into_iter().flatten() {
+            let p = p.as_str().unwrap_or("").trim().to_uppercase();
+            if !p.is_empty() && !passives.contains(&p) { passives.push(p); }
+        }
+        let item = s["item"].as_str().map(|x| x.trim().to_uppercase()).filter(|x| !x.is_empty() && x != "NONE");
+        let vibe = s["vibe"].as_str().and_then(|x| x.split_whitespace().next()).filter(|x| g().vibes.contains_key(*x));
+        let stats: serde_json::Map<String, Value> = STATS.iter().enumerate().map(|(i, st)| {
+            let o = &s["stats"][*st];
+            let growth = o["growth"].as_i64().or_else(|| o["growth"].as_str().and_then(|x| x.parse().ok())).unwrap_or(0).clamp(0, 10);
+            let grade = o["grade"].as_str().filter(|x| ["A", "B", "C", "D"].contains(x)).unwrap_or("S");
+            (st.to_string(), json!({"growth": growth, "grade": grade, "final": if i == 0 { spec.maxhp } else { spec.stats[i] }}))
+        }).collect();
+        json!({"mon": spec.key, "slot": slot, "item": item, "vibe": vibe, "moves": spec.moves.iter().map(|m| m.name.to_string()).collect::<Vec<_>>(),
+               "passives": passives, "stats": stats})
+    }).collect::<Vec<_>>();
+    json!(list)
+}
+
+const LEGENDARIES: [&str; 3] = ["Raivern", "Wrathalisk", "Lycana"];
+/// the first legendary on a team, if any (normal or sparkly)
+fn legendary_on(team: &[(Spec, u8)]) -> Option<&'static str> {
+    team.iter().find_map(|(s, _)| LEGENDARIES.into_iter().find(|l| s.key.trim_end_matches(" (Sparkly)") == *l))
+}
+
 /// can every item take a different row from its list? (bipartite matching, Kuhn's algorithm)
 fn fits_rows_assign(cand: &[Vec<usize>]) -> Option<Vec<usize>> {
     fn try_item(i: usize, cand: &[Vec<usize>], seen: &mut Vec<bool>, owner: &mut HashMap<usize, usize>) -> bool {
@@ -476,10 +512,31 @@ fn end_by(room: &mut Room, loser: usize, how: &str) {
     touch(room);
 }
 
+/// save both teams of a battle (any kind) once, for the admin page
+fn record_teams(room: &mut Room) {
+    if room.recorded || room.battle.is_none() {
+        return;
+    }
+    room.recorded = true;
+    // at most 3000 unranked battles a day, so nobody can flood the records (ranked ones always count)
+    if !room.ranked && accounts::limited("record-teams", 3000, 86400) {
+        return;
+    }
+    let uid = |s: usize| if room.vsai && s == 1 { accounts::AI } else { room.players[s].as_ref().and_then(|p| p.uid).unwrap_or(accounts::GUEST) };
+    let winner = room.over.unwrap_or(-2);
+    let how = match (room.how.as_str(), winner) { ("", -2) => "unfinished", ("", -1) => "draw", ("", _) => "ko", (h, _) => h };
+    let kind = if room.ranked { ["ranked restricted", "ranked unrestricted"][room.mode] } else if !room.vsai { "friendly" } else if room.game_ai { "game ai" } else { "princess ai" };
+    accounts::send(Op::Battle(accounts::BattleRec { id: accounts::random_hex(12), at: accounts::now(), kind: kind.into(), p: [uid(0), uid(1)], winner,
+                                                    how: how.into(), teams: json!(room.sheets).to_string() }));
+}
+
 /// record finished ranked battles (rating, record, match history) exactly once
 fn settle(lb: &mut Lobby) {
     let mut changed = false;
     for room in lb.rooms.values_mut() {
+        if room.over.is_some() {
+            record_teams(room);
+        }
         if !room.ranked || room.rated || room.over.is_none() {
             continue;
         }
@@ -490,7 +547,7 @@ fn settle(lb: &mut Lobby) {
         let m = {
             let mut d = db();
             if !d.users.contains_key(&a) || !d.users.contains_key(&b) { continue; }
-            accounts::record_match(&mut d, [a, b], w, &how)
+            accounts::record_match(&mut d, room.mode, [a, b], w, &how)
         };
         room.result = json!({"delta": m.delta, "match": m.id});
         touch(room);
@@ -521,7 +578,7 @@ fn matchmake(lb: &mut Lobby) {
         for j in i + 1..lb.queue.len() {
             let (a, b) = (&lb.queue[i], &lb.queue[j]);
             let waited = a.since.elapsed().max(b.since.elapsed()).as_secs_f64();
-            if a.uid != b.uid && (a.rating - b.rating).abs() <= (100.0 + 10.0 * waited).min(1000.0) {
+            if a.mode == b.mode && a.uid != b.uid && (a.rating - b.rating).abs() <= (100.0 + 10.0 * waited).min(1000.0) {
                 found = Some(j);
                 break;
             }
@@ -534,6 +591,7 @@ fn matchmake(lb: &mut Lobby) {
         let a = lb.queue.remove(i);
         let code = new_code(lb);
         let mut room = Room::new(false, true);
+        room.mode = a.mode;
         let mut entries = [a, b];
         // random sides, so neither player always gets the same view
         if rand_u64() % 2 == 1 {
@@ -543,6 +601,7 @@ fn matchmake(lb: &mut Lobby) {
             let token = accounts::random_hex(16);
             lb.active.insert(q.uid, (code.clone(), token.clone(), s));
             room.players[s] = Some(Player { token, name: q.name, uid: Some(q.uid) });
+            room.sheets[s] = q.sheet;
             let t = room.own_team(q.team);
             room.teams[s] = Some(t);
         }
@@ -572,7 +631,13 @@ fn ticker() {
         settle(&mut lb);
         matchmake(&mut lb);
         // finished rooms stay 30 minutes (so players can read the log), idle ones 3 hours
-        lb.rooms.retain(|_, r| r.last.elapsed() < Duration::from_secs(if r.over.is_some() { 1800 } else { 3 * 3600 }));
+        lb.rooms.retain(|_, r| {
+            let keep = r.last.elapsed() < Duration::from_secs(if r.over.is_some() { 1800 } else { 3 * 3600 });
+            if !keep {
+                record_teams(r); // left unfinished
+            }
+            keep
+        });
         if timed_out || lb.version != before {
             hub().cv.notify_all();
         }
@@ -586,6 +651,7 @@ struct Req {
     query: HashMap<String, String>,
     headers: HashMap<String, String>,
     body: Value,
+    /// scrambled per-visitor key for the rate limits (not the address)
     ip: String,
     secure: bool,
 }
@@ -653,7 +719,11 @@ fn is_admin(u: &User) -> bool {
 }
 
 fn me_json(u: &User) -> Value {
-    json!({"name": u.name, "rating": u.rating.round(), "wins": u.wins, "losses": u.losses, "draws": u.draws, "admin": is_admin(u)})
+    json!({"name": u.name, "rank": rank_json(u), "admin": is_admin(u)})
+}
+/// both ladders: [restricted, unrestricted]
+fn rank_json(u: &User) -> Value {
+    json!(u.rank.iter().map(|r| json!({"rating": r.rating.round(), "wins": r.wins, "losses": r.losses, "draws": r.draws})).collect::<Vec<_>>())
 }
 
 // ------------------------------------------------------------------ accounts API
@@ -665,11 +735,11 @@ fn api_signup(req: &Req) -> Resp {
     if let Err(e) = accounts::valid_name(&name).and(accounts::valid_email(&email)).and(accounts::valid_password(&pw)) {
         return err(&e);
     }
+    if pw.eq_ignore_ascii_case(&name) || pw.eq_ignore_ascii_case(&email) {
+        return err("your password can't be your username or email");
+    }
     {
         let d = db();
-        if d.banned_ips.contains(&req.ip) {
-            return fail(403, "sign-ups from this connection are blocked");
-        }
         if d.by_name(&name).is_some() {
             return err("that username is taken");
         }
@@ -687,8 +757,8 @@ fn api_signup(req: &Req) -> Resp {
         return err("that username or email was just taken");
     }
     d.next_uid += 1;
-    let u = User { id: d.next_uid, name, email, pw: hash, rating: accounts::START_RATING, wins: 0, losses: 0, draws: 0,
-                   banned: false, ban_reason: String::new(), created: accounts::now(), last_ip: req.ip.clone() };
+    let u = User { id: d.next_uid, name, email, pw: hash, rank: [accounts::Rank::NEW; 2],
+                   banned: false, ban_reason: String::new(), created: accounts::now() };
     d.users.insert(u.id, u.clone());
     accounts::send(Op::User(u.clone()));
     let token = accounts::new_session(&mut d, u.id);
@@ -700,10 +770,12 @@ fn api_signup(req: &Req) -> Resp {
 
 fn api_login(req: &Req) -> Resp {
     let name = req.s("name").trim().to_string();
-    if accounts::limited(&format!("login:{}", req.ip), 20, 900) || accounts::limited(&format!("login-user:{}", name.to_lowercase()), 10, 900) {
+    let u = { let d = db(); if name.contains('@') { d.by_email(&name).cloned() } else { d.by_name(&name).cloned() } };
+    // counted per account, whether the name or the email was typed
+    let who = u.as_ref().map(|u| u.id.to_string()).unwrap_or_else(|| accounts::hash_token(&name.to_lowercase()));
+    if accounts::limited(&format!("login:{}", req.ip), 20, 900) || accounts::limited(&format!("login-user:{who}"), 10, 900) {
         return fail(429, "too many login attempts, wait 15 minutes");
     }
-    let u = { let d = db(); if name.contains('@') { d.by_email(&name).cloned() } else { d.by_name(&name).cloned() } };
     let stored = u.as_ref().map(|u| u.pw.clone()).unwrap_or_else(|| accounts::dummy_hash().to_string());
     let good = match accounts::check_password(&req.s("password"), &stored) {
         Ok(g) => g,
@@ -715,10 +787,6 @@ fn api_login(req: &Req) -> Resp {
     }
     let mut d = db();
     let token = accounts::new_session(&mut d, u.id);
-    if let Some(x) = d.users.get_mut(&u.id) {
-        x.last_ip = req.ip.clone();
-        accounts::send(Op::User(x.clone()));
-    }
     Resp { code: 200, body: json!({"me": me_json(&u)}), cookie: Some(session_cookie(req, &token, accounts::SESSION_DAYS * 86400)) }
 }
 
@@ -773,7 +841,10 @@ fn api_reset(req: &Req) -> Resp {
         Err(e) => return fail(503, &e),
     };
     let mut d = db();
-    d.resets.remove(&h);
+    // each link works once, even if it is sent twice at the same moment
+    if d.resets.remove(&h).is_none() {
+        return err("that reset link is invalid or expired");
+    }
     accounts::send(Op::DelReset(h));
     let Some(u) = d.users.get_mut(&uid) else { return err("that account is gone") };
     u.pw = hash;
@@ -810,6 +881,7 @@ fn api_password(req: &Req) -> Resp {
     let Some(x) = d.users.get_mut(&u.id) else { return err("that account is gone") };
     x.pw = hash;
     accounts::send(Op::User(x.clone()));
+    accounts::drop_resets(&mut d, u.id);
     accounts::end_sessions_of(&mut d, u.id);
     let token = accounts::new_session(&mut d, u.id);
     Resp { code: 200, body: json!({"ok": true}), cookie: Some(session_cookie(req, &token, accounts::SESSION_DAYS * 86400)) }
@@ -892,12 +964,20 @@ fn api_queue_join(req: &Req) -> Resp {
         Ok(t) => t,
         Err(e) => return err(&e),
     };
+    let mode = match req.s("mode").as_str() {
+        "restricted" => accounts::RESTRICTED,
+        "unrestricted" => accounts::UNRESTRICTED,
+        _ => return err("pick a ranked mode (reload the page)"),
+    };
+    if let Some(l) = legendary_on(&team).filter(|_| mode == accounts::RESTRICTED) {
+        return err(&format!("{l} is a legendary, so this team can't play Ranked: Restricted"));
+    }
     let mut lb = lobby();
     if let Some((code, token, side)) = lb.active.get(&u.id) {
         return ok(json!({"room": code, "token": token, "side": side}));
     }
     lb.queue.retain(|q| q.uid != u.id);
-    lb.queue.push(QEntry { uid: u.id, name: u.name.clone(), rating: u.rating, team, since: Instant::now(), seen: Instant::now() });
+    lb.queue.push(QEntry { mode, uid: u.id, name: u.name.clone(), rating: u.rank[mode].rating, sheet: team_sheet(&req.body["team"], &team), team, since: Instant::now(), seen: Instant::now() });
     lb.version += 1;
     drop(lb);
     hub().cv.notify_all();
@@ -919,7 +999,7 @@ fn queue_json(lb: &Lobby, uid: i64) -> Value {
     let game = lb.active.get(&uid).map(|(c, t, s)| json!({"room": c, "token": t, "side": s}));
     let me = lb.queue.iter().find(|q| q.uid == uid);
     json!({"v": lb.version, "queued": me.is_some(), "waited": me.map(|q| q.since.elapsed().as_secs()),
-           "inQueue": lb.queue.len(), "game": game})
+           "inQueue": me.map_or(0, |m| lb.queue.iter().filter(|q| q.mode == m.mode).count()), "mode": me.map(|m| m.mode), "game": game})
 }
 
 /// long poll: am I queued, and has a match been found?
@@ -945,7 +1025,7 @@ fn api_queue(req: &Req) -> Resp {
 fn api_leaderboard(req: &Req) -> Resp {
     let v: u64 = req.q("v").parse().unwrap_or(0);
     let me = req.user().map(|u| u.id);
-    let (in_queue, live) = { let lb = lobby(); (lb.queue.len(), lb.rooms.values().filter(|r| r.ranked && r.over.is_none()).count()) };
+    let counts = { let lb = lobby(); ladder_counts(&lb) };
     let s = store();
     let mut d = db();
     let deadline = Instant::now() + Duration::from_secs(25);
@@ -953,49 +1033,96 @@ fn api_leaderboard(req: &Req) -> Resp {
         d = s.cv.wait_timeout(d, deadline.saturating_duration_since(Instant::now())).unwrap_or_else(|e| e.into_inner()).0;
     }
     drop(d);
-    ok(board_json(me, in_queue, live))
+    ok(board_json(me, counts))
 }
 
 /// sorted leaderboard, built once per accounts version and shared by every request / socket:
 /// (version, [(user id, row without "me")], user ids in rank order)
-static BOARD: Mutex<Option<(u64, Vec<(i64, Value)>, Vec<i64>)>> = Mutex::new(None);
-fn board_json(me: Option<i64>, in_queue: usize, live: usize) -> Value {
+static BOARD: Mutex<Option<(u64, [(Vec<(i64, Value)>, Vec<i64>); 2])>> = Mutex::new(None);
+/// per ladder: (players searching, battles being played)
+type Counts = [(usize, usize); 2];
+fn ladder_counts(lb: &Lobby) -> Counts {
+    [0, 1].map(|m| (lb.queue.iter().filter(|q| q.mode == m).count(), lb.rooms.values().filter(|r| r.ranked && r.mode == m && r.over.is_none()).count()))
+}
+/// both leaderboards: {"v", "players", "modes": [restricted, unrestricted]}
+fn board_json(me: Option<i64>, counts: Counts) -> Value {
     let mut cache = BOARD.lock().unwrap_or_else(|e| e.into_inner());
     let d = db();
     if cache.as_ref().map_or(true, |c| c.0 != d.version) {
-        let mut rows: Vec<&User> = d.users.values().filter(|u| !u.banned).collect();
-        rows.sort_by(|a, b| b.rating.partial_cmp(&a.rating).unwrap().then(a.name.cmp(&b.name)));
-        let top = rows.iter().take(100).enumerate().map(|(i, u)| (u.id, json!({"rank": i + 1, "name": u.name, "rating": u.rating.round(),
-            "wins": u.wins, "losses": u.losses, "draws": u.draws}))).collect();
-        *cache = Some((d.version, top, rows.iter().map(|u| u.id).collect()));
+        let boards = [0, 1].map(|m| {
+            let mut rows: Vec<&User> = d.users.values().filter(|u| !u.banned).collect();
+            rows.sort_by(|a, b| b.rank[m].rating.total_cmp(&a.rank[m].rating).then(a.name.cmp(&b.name)));
+            let top = rows.iter().take(100).enumerate().map(|(i, u)| { let r = &u.rank[m]; (u.id, json!({"rank": i + 1, "name": u.name, "rating": r.rating.round(),
+                "wins": r.wins, "losses": r.losses, "draws": r.draws})) }).collect();
+            (top, rows.iter().map(|u| u.id).collect())
+        });
+        *cache = Some((d.version, boards));
     }
-    let (v, top, order) = cache.as_ref().unwrap();
-    let top: Vec<Value> = top.iter().map(|(id, r)| { let mut r = r.clone(); r["me"] = json!(Some(*id) == me); r }).collect();
-    let my_rank = me.and_then(|id| order.iter().position(|&u| u == id)).map(|p| p + 1);
-    json!({"v": v, "top": top, "myRank": my_rank, "players": order.len(), "inQueue": in_queue, "live": live})
+    let (v, boards) = cache.as_ref().unwrap();
+    let modes: Vec<Value> = boards.iter().zip(counts).map(|((top, order), (in_queue, live))| {
+        let top: Vec<Value> = top.iter().map(|(id, r)| { let mut r = r.clone(); r["me"] = json!(Some(*id) == me); r }).collect();
+        let my_rank = me.and_then(|id| order.iter().position(|&u| u == id)).map(|p| p + 1);
+        json!({"top": top, "myRank": my_rank, "inQueue": in_queue, "live": live})
+    }).collect();
+    json!({"v": v, "players": boards[0].1.len(), "modes": modes})
 }
 
 // ------------------------------------------------------------------ admin API
-fn admin_user(req: &Req) -> Result<User, Resp> {
+/// admin logins that typed their password again: session hash -> last admin action. Being logged in is not
+/// enough, so a stolen or forgotten login can't reach the admin tools.
+static UNLOCKED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+const ADMIN_UNLOCK: Duration = Duration::from_secs(30 * 60);
+
+fn admin_login(req: &Req) -> Result<User, Resp> {
     match req.user() {
         Some(u) if is_admin(&u) => Ok(u),
         Some(_) => Err(fail(403, "admins only")),
         None => Err(fail(401, "log in first")),
     }
 }
+fn admin_user(req: &Req) -> Result<User, Resp> {
+    let u = admin_login(req)?;
+    let h = accounts::hash_token(&req.session_token().unwrap_or_default());
+    let mut g = UNLOCKED.lock().unwrap_or_else(|e| e.into_inner());
+    let m = g.get_or_insert_with(HashMap::new);
+    m.retain(|_, t| t.elapsed() < ADMIN_UNLOCK);
+    match m.get_mut(&h) {
+        Some(t) => { *t = Instant::now(); Ok(u) }
+        None => Err(fail(403, "admin locked")),
+    }
+}
+/// the admin types their password again to open the admin page (30 minutes, renewed while it's used)
+fn api_admin_unlock(req: &Req) -> Resp {
+    let u = match admin_login(req) { Ok(u) => u, Err(r) => return r };
+    if accounts::limited(&format!("admin-unlock:{}", u.id), 10, 900) {
+        return fail(429, "too many attempts, wait 15 minutes");
+    }
+    match accounts::check_password(&req.s("password"), &u.pw) {
+        Ok(true) => {}
+        Ok(false) => {
+            accounts::send(Op::AdminLog(u.name.clone(), "unlock".into(), "WRONG PASSWORD".into()));
+            return fail(401, "wrong password");
+        }
+        Err(e) => return fail(503, &e),
+    }
+    let h = accounts::hash_token(&req.session_token().unwrap_or_default());
+    UNLOCKED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(h, Instant::now());
+    accounts::send(Op::AdminLog(u.name.clone(), "unlock".into(), "ok".into()));
+    ok(json!({"ok": true}))
+}
 
-fn user_admin_json(d: &Db, u: &User) -> Value {
-    json!({"id": u.id, "name": u.name, "email": u.email, "rating": u.rating.round(), "wins": u.wins, "losses": u.losses, "draws": u.draws,
-           "banned": u.banned, "reason": u.ban_reason, "created": u.created, "ip": u.last_ip, "ipBanned": d.banned_ips.contains(&u.last_ip)})
+fn user_admin_json(u: &User) -> Value {
+    json!({"id": u.id, "name": u.name, "email": u.email, "rank": rank_json(u),
+           "banned": u.banned, "reason": u.ban_reason, "created": u.created})
 }
 
 fn api_admin_users(req: &Req) -> Resp {
     if let Err(r) = admin_user(req) { return r; }
     let q = req.q("q").to_lowercase();
     let d = db();
-    let mut v: Vec<&User> = d.users.values().filter(|u| q.is_empty() || u.name.to_lowercase().contains(&q) || u.email.contains(&q) || u.last_ip == q).collect();
+    let mut v: Vec<&User> = d.users.values().filter(|u| q.is_empty() || u.name.to_lowercase().contains(&q) || u.email.contains(&q)).collect();
     v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    ok(json!({"users": v.iter().take(100).map(|u| user_admin_json(&d, u)).collect::<Vec<_>>()}))
+    ok(json!({"users": v.iter().take(100).map(|u| user_admin_json(u)).collect::<Vec<_>>()}))
 }
 
 fn api_admin_matches(req: &Req) -> Resp {
@@ -1005,8 +1132,24 @@ fn api_admin_matches(req: &Req) -> Resp {
     let name = |id: i64| d.users.get(&id).map(|u| u.name.clone()).unwrap_or_else(|| "?".into());
     let v: Vec<Value> = d.matches.iter().rev().filter(|m| uid.map_or(true, |id| m.p.contains(&id))).take(100).map(|m| json!({
         "id": m.id, "p0": name(m.p[0]), "p1": name(m.p[1]), "winner": m.winner, "d0": m.delta[0].round(), "d1": m.delta[1].round(),
-        "at": m.at, "voided": m.voided, "how": m.how})).collect();
+        "at": m.at, "voided": m.voided, "how": m.how, "mode": m.mode})).collect();
     ok(json!({"matches": v}))
+}
+
+/// the recorded teams, newest first, 200 battles a page (`before` = the last seq of the page before)
+fn api_admin_battles(req: &Req) -> Resp {
+    if let Err(r) = admin_user(req) { return r; }
+    let before = req.q("before").parse().unwrap_or(i64::MAX);
+    let limit = req.q("limit").parse().unwrap_or(200usize).clamp(1, 200);
+    let mut v = match accounts::battles(before, limit) { Ok(v) => v, Err(e) => return fail(503, &format!("couldn't read the records: {e}")) };
+    let d = db();
+    for b in v.iter_mut() {
+        for k in ["p0", "p1"] {
+            let id = b[k].as_i64().unwrap_or(0);
+            b[k] = json!(match id { accounts::GUEST => "(guest)".to_string(), accounts::AI => "(AI)".to_string(), _ => d.users.get(&id).map(|u| u.name.clone()).unwrap_or_else(|| "(deleted)".into()) });
+        }
+    }
+    ok(json!({"battles": v}))
 }
 
 fn api_admin_log(req: &Req) -> Resp {
@@ -1035,7 +1178,7 @@ fn api_admin(req: &Req) -> Resp {
             let u = d.users.get_mut(&id).unwrap();
             u.banned = ban;
             u.ban_reason = if ban { reason.clone() } else { String::new() };
-            let (u, ip) = (u.clone(), u.last_ip.clone());
+            let u = u.clone();
             accounts::send(Op::User(u));
             if ban {
                 accounts::end_sessions_of(&mut d, id);
@@ -1045,12 +1188,6 @@ fn api_admin(req: &Req) -> Resp {
                         end_by(room, s, "banned");
                     }
                 }
-                if req.body["ipBan"].as_bool() == Some(true) && !ip.is_empty() {
-                    d.banned_ips.insert(ip.clone());
-                    accounts::send(Op::BanIp(ip));
-                }
-            } else if d.banned_ips.remove(&ip) {
-                accounts::send(Op::UnbanIp(ip));
             }
             detail = format!("{target}{}", if reason.is_empty() { String::new() } else { format!(" ({reason})") });
         }
@@ -1070,18 +1207,16 @@ fn api_admin(req: &Req) -> Resp {
             detail = target.clone();
         }
         "reset_rating" | "set_rating" => {
+            let Some(mode) = req.body["mode"].as_u64().map(|m| m as usize).filter(|m| *m < 2) else { return err("which ladder? (reload the page)") };
             let id = match need_user() { Ok(x) => x, Err(e) => return err(e) };
             let u = d.users.get_mut(&id).unwrap();
             if action == "reset_rating" {
-                u.rating = accounts::START_RATING;
-                u.wins = 0;
-                u.losses = 0;
-                u.draws = 0;
+                u.rank[mode] = accounts::Rank::NEW;
             } else {
                 let Some(r) = req.body["rating"].as_f64().filter(|r| (0.0..=5000.0).contains(r)) else { return err("rating must be 0-5000") };
-                u.rating = r;
+                u.rank[mode].rating = r;
             }
-            detail = format!("{target} -> {}", u.rating.round());
+            detail = format!("{target} ({}) -> {}", accounts::MODE_NAMES[mode], u.rank[mode].rating.round());
             accounts::send(Op::User(u.clone()));
         }
         "void_match" => {
@@ -1144,10 +1279,12 @@ fn api_create(req: &Req) -> Resp {
     let mut room = Room::new(vsai, false);
     room.game_ai = req.s("ai") == "game";
     room.players[0] = Some(Player { token: token.clone(), name, uid });
+    room.sheets[0] = team_sheet(&req.body["team"], &team);
     let t = room.own_team(team);
     room.teams[0] = Some(t);
     if let Some(at) = ai_team {
         room.players[1] = Some(Player { token: accounts::random_hex(16), name: if room.game_ai { "Game AI" } else { "Princess AI" }.into(), uid: None });
+        room.sheets[1] = team_sheet(&req.body["aiTeam"], &at);
         let t = room.own_team(at);
         room.teams[1] = Some(t);
         start_battle(&mut room);
@@ -1173,6 +1310,7 @@ fn api_join(req: &Req) -> Resp {
     }
     let token = accounts::random_hex(16);
     room.players[1] = Some(Player { token: token.clone(), name, uid });
+    room.sheets[1] = team_sheet(&req.body["team"], &team);
     let t = room.own_team(team);
     room.teams[1] = Some(t);
     start_battle(room);
@@ -1246,7 +1384,7 @@ fn state_json(lb: &Lobby, code: &str, token: &str, since: usize) -> Value {
     let ev: Vec<&Value> = room.events.iter().skip(since).map(|e| &e[side]).collect();
     let clock = room.deadline.map(|(s, t)| json!({"side": s, "ms": t.saturating_duration_since(Instant::now()).as_millis() as u64}));
     json!({
-        "v": room.version, "side": side, "players": names, "vsai": room.vsai, "ranked": room.ranked,
+        "v": room.version, "side": side, "players": names, "vsai": room.vsai, "ranked": room.ranked, "mode": room.mode,
         "started": room.battle.is_some(), "events": ev, "total": room.events.len(),
         "need": need_view(room, side), "over": room.over, "how": room.how, "clock": clock, "result": room.result,
     })
@@ -1329,6 +1467,18 @@ fn client_ip(headers: &HashMap<String, String>, peer: &str) -> String {
     peer.to_string()
 }
 
+/// what the limits count as one visitor. One IPv6 home connection owns a whole /64 block (billions of
+/// addresses), so those count together; otherwise hopping between them would dodge every limit.
+fn visitor(addr: &str) -> String {
+    match addr.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V6(a)) => match a.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => { let s = a.segments(); format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3]) }
+        },
+        _ => addr.to_string(),
+    }
+}
+
 static OPEN: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
 /// one open request from an address; released when dropped
 struct IpSlot(String);
@@ -1351,6 +1501,13 @@ impl Drop for IpSlot {
             *n -= 1;
             if *n == 0 { m.remove(&self.0); }
         }
+    }
+}
+
+struct ConnSlot;
+impl Drop for ConnSlot {
+    fn drop(&mut self) {
+        CONNS.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -1391,7 +1548,10 @@ fn handle(mut s: TcpStream) {
     }
     let (path, query) = target.split_once('?').unwrap_or((&target, ""));
     let path = path.to_string();
-    let ip = client_ip(&headers, &peer);
+    // the address itself is never kept: the limits below only use this scrambled key, in memory, and it
+    // changes on every restart
+    static SALT: OnceLock<String> = OnceLock::new();
+    let ip = accounts::hash_token(&format!("{}{}", SALT.get_or_init(|| accounts::random_hex(16)), visitor(&client_ip(&headers, &peer))));
     // at most 40 open requests per address (long polls hold one each), so one client can't use up the server
     let _slot = match IpSlot::take(&ip) {
         Some(x) => x,
@@ -1458,8 +1618,10 @@ fn handle(mut s: TcpStream) {
         ("POST", "/api/queue/leave") => api_queue_leave(&req),
         ("GET", "/api/queue") => api_queue(&req),
         ("GET", "/api/leaderboard") => api_leaderboard(&req),
+        ("POST", "/api/admin/unlock") => api_admin_unlock(&req),
         ("GET", "/api/admin/users") => api_admin_users(&req),
         ("GET", "/api/admin/matches") => api_admin_matches(&req),
+        ("GET", "/api/admin/battles") => api_admin_battles(&req),
         ("GET", "/api/admin/log") => api_admin_log(&req),
         ("POST", "/api/admin") => api_admin(&req),
         _ => fail(404, "not found"),
@@ -1575,9 +1737,28 @@ fn main() {
             respond(&mut s, 503, "application/json", br#"{"error":"server busy"}"#, "");
             continue;
         }
-        std::thread::spawn(move || {
+        // counted down even if the request crashes or no thread could be started
+        let slot = ConnSlot;
+        let _ = std::thread::Builder::new().spawn(move || {
+            let _slot = slot;
             handle(s);
-            CONNS.fetch_sub(1, Ordering::SeqCst);
         });
+    }
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::visitor;
+    #[test]
+    fn one_ipv6_home_is_one_visitor() {
+        assert_eq!(visitor("2001:db8:1:2:aaaa::1"), visitor("2001:db8:1:2:ffff:9:9:9"));
+        assert_ne!(visitor("2001:db8:1:2::1"), visitor("2001:db8:1:3::1"));
+        assert_eq!(visitor("::ffff:10.0.0.1"), visitor("10.0.0.1"));
+        assert_ne!(visitor("10.0.0.1"), visitor("10.0.0.2"));
+    }
+    #[test]
+    fn weak_passwords_are_refused() {
+        for p in ["Password123", "aaaaaaaa", "12345678", "short"] { assert!(crate::accounts::valid_password(p).is_err(), "{p}"); }
+        assert!(crate::accounts::valid_password("teal-otter-92-lamp").is_ok());
     }
 }

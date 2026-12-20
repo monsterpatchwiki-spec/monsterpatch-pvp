@@ -29,7 +29,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 let played = 0, catchUpTo = 0, firstPoll = true;
 const fast = () => played <= catchUpTo;
 const wait = ms => sleep(fast() ? 0 : ms);
-const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // every POST carries X-MP (the server refuses POSTs without it: CSRF guard); room calls carry the room token in a header
 async function api(path, body, roomToken) {
   const headers = { 'X-MP': '1' };
@@ -91,7 +91,7 @@ WS.connect();
 function houseIcons(hs) { return (hs || []).map(h => HOUSE_ICON[h] ? `<img src="assets/House_${HOUSE_ICON[h]}.png" title="${h}">` : '').join(''); }
 function moveInfo(name) {
   const m = DEX && DEX.moves[name];
-  if (!m) return name;
+  if (!m) return esc(name);
   const pw = m.type === 'Damage' ? `${m.power}${m.trigger > 1 ? ' x' + m.trigger : ''} ${m.scale}` : `${m.type} ${m.power}`;
   return `<b>${esc(name)}</b> · ${m.house} · ${m.pm === 'P' ? 'Physical' : 'Magic'}<br>${pw} · ${m.target}${m.cd ? ' · CD ' + m.cd : ''}${m.tag ? ' · ' + esc(m.tag) : ''}${m.effect ? '<br>' + esc(m.effect) : ''}`;
 }
@@ -210,7 +210,7 @@ new ResizeObserver(fitArena).observe(document.querySelector('.center') || docume
 setTimeout(() => { const hz = document.querySelector('.hudzone'); if (hz) new ResizeObserver(fitArena).observe(hz); }, 0);
 // one native game pixel in screen px (the whole background is 440 native px wide)
 function unit() { return $('field').clientWidth * 3 / view()[1]; }
-// the game's battle sprite sheets (mons/<id>_<n|s>.png): 4 x 3 frames; 0-3 idle, 4 hit flash, 5 hurt, 6-7 attack
+// the game's battle sprite sheets (mons/<id>_<n|s>.png): 4 x 3 frames; 0-1 idle, 2-3 standing in water (not used in battle), 4 hit flash, 5-7 attack
 let MONS = {};
 function sheetOf(m) {
   const e = DEX.entries.find(x => x.key === m.key);
@@ -237,7 +237,7 @@ let tick = 0, lastTick = 0;
     if (!sp._sheet) return;
     if (sp._pose && performance.now() < sp._poseEnd) { setFrame(sp, sp._pose[tick % sp._pose.length]); return; }
     sp._pose = null;
-    setFrame(sp, sp.parentElement.classList.contains('fainted') ? 5 : (Math.floor(tick / 3) + k) % 4); // 0.3 s per idle frame (the game's DexIdleFrameTime)
+    setFrame(sp, sp.parentElement.classList.contains('fainted') ? 0 : (Math.floor(tick / 3) + k) % 2); // 0.3 s per idle frame; only frames 0-1, like the game's monActive clip
   });
 })(0);
 const BUFF_ORDER = ['REGEN', 'ATK UP', 'MAG UP', 'DEF UP', 'RES UP', 'HASTE', 'EVADE', 'INVINCIBLE', 'HEXPROOF', 'BURROW'];
@@ -369,7 +369,7 @@ function showDiffs(prev, next, noHit = -1) {
     const u = mine ? '' : '%';
     let k = 0;
     // the attacker never plays the hurt animation on its own move (HP costs / recoil still show as numbers)
-    if ((dv < 0 || (ds < 0 && dv === 0)) && i !== noHit) { anim(i, 'hit'); pose(i, [4, 5], 400); }
+    if ((dv < 0 || (ds < 0 && dv === 0)) && i !== noHit) { anim(i, 'hit'); pose(i, [4], 250); }
     if (ds < 0) { floatText(i, `${ds}${u}`, 'shield', 0); logLine(`${owner(m)} ${esc(m.name)}'s shield took <b>${r1(-ds)}${u}</b> damage.`); any = true; k++; }
     if (dv < 0) { floatText(i, `${dv}${u}`, 'dmg', 220 * k++); logLine(`${owner(m)} ${esc(m.name)} took <b>${r1(-dv)}${u}</b> damage.`); any = true; }
     if (dv > 0) { floatText(i, `+${dv}${u}`, 'heal', 220 * k++); logLine(`${owner(m)} ${esc(m.name)} healed <b>${dv}${u}</b> HP.`); any = true; }

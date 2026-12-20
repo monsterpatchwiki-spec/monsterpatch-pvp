@@ -4,7 +4,8 @@ Monsterpatch battles in the browser, using the balance sim's battle engine (game
 Live site: https://monsterpatchpvp.com
 
 ## Tabs
-- **RANKED** — log in, press FIND MATCH and you're paired with someone near your rating (no room code).
+- **RANKED** — two modes, each with its own queue, rating and leaderboard: RESTRICTED (no Raivern, Wrathalisk or Lycana) and
+  UNRESTRICTED (every MoN). Log in, pick a mode, press FIND MATCH and you're paired with someone near your rating (no room code).
   Elo rating (start 1000, K=32). Each move has a 45-second clock; running out of time loses.
 - **FRIENDLY** — CREATE ROOM and send the code/link; your friend presses JOIN ROOM. Not rated.
 - **PRACTICE** — pick the AI: PRINCESS AI (the sim's, plans ahead) or GAME AI (the one Monsterpatch's bosses use, v0.828).
@@ -12,7 +13,7 @@ Live site: https://monsterpatchpvp.com
 - **TEAM BUILDER** — build teams right on the page (see "Team rules"). Import/export squad JSON,
   copy, rename, random team. Edits are kept only when you press SAVE TEAM. Logged in, your teams are saved to your account and load on any device;
   as a guest they're kept in this browser and added to your account the first time you log in.
-- **LEADERBOARD** — live top 100, your rank, players online and in the queue.
+- **LEADERBOARD** — live top 100 for each ranked mode, your rank, players online and in the queue.
 - **ACCOUNT** — sign up (username, password, email for password resets), log in, change password, delete the account.
 - **ADMIN** — only for the admin account (see "Admin").
 
@@ -32,14 +33,17 @@ A random check of 300 battles gave identical results to the sim. `cargo test` ch
 ## Admin
 List admin usernames in `data/admins.txt` (one per line; `ADMIN_USERS` also works). Only an account that already exists when the server starts becomes
 admin (locked to the account, so nobody can take the name later): sign up first, then add the name and redeploy
-(then redeploy). Admin tools: search players, see their matches, ban/unban (with reason,
-optional IP ban; bans end their sessions), delete an account for good (no IP ban; its past matches stay), reset or set rating, void one match or all of a player's
-matches. Every admin action is logged.
+(then redeploy). The admin page asks for your password again and locks after 30 unused minutes. Admin tools: search players, see their matches, ban/unban (with reason,
+bans end their sessions), delete an account for good (its past matches stay), reset or set rating, void one match or all of a player's
+matches. Every admin action is logged. Both teams of every battle (ranked, friendly, vs AI) are recorded when it ends, with all
+build choices and final stats; the admin page shows the latest and downloads them all as CSV or JSON. Guests are not
+named, and deleting an account takes its name off its battles.
 
 ## Security
-Argon2id passwords; random session tokens stored hashed; HttpOnly SameSite=Strict cookies (Secure on
+Argon2id passwords (common ones refused); one-use reset links, cancelled by a password change; random session tokens stored hashed; HttpOnly SameSite=Strict cookies (Secure on
 HTTPS); POSTs need the `X-MP` header and a matching Origin; strict security headers and CSP; request size,
-rate and per-IP connection limits; room tokens checked in constant time; the container runs as a
+rate and per-visitor connection limits (IP addresses are never stored or shown: the limits use a scrambled
+key kept in memory only); room tokens checked in constant time; the container runs as a
 non-root user.
 
 ## Settings (Render → Environment)
