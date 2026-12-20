@@ -815,6 +815,33 @@ fn api_password(req: &Req) -> Resp {
     Resp { code: 200, body: json!({"ok": true}), cookie: Some(session_cookie(req, &token, accounts::SESSION_DAYS * 86400)) }
 }
 
+/// a player deletes their own account (needs their password)
+fn api_delete_account(req: &Req) -> Resp {
+    let Some(u) = req.user() else { return fail(401, "log in first") };
+    if accounts::limited(&format!("delete:{}", u.id), 10, 3600) {
+        return fail(429, "too many attempts, try again later");
+    }
+    if is_admin(&u) {
+        return err("the admin account can't be deleted");
+    }
+    match accounts::check_password(&req.s("password"), &u.pw) {
+        Ok(true) => {}
+        Ok(false) => return fail(401, "that password is wrong, nothing was deleted"),
+        Err(e) => return fail(503, &e),
+    }
+    // lock order everywhere: lobby, then db
+    let mut lb = lobby();
+    if lb.active.contains_key(&u.id) {
+        return err("finish your ranked game first");
+    }
+    lb.queue.retain(|q| q.uid != u.id);
+    accounts::delete_user(&mut db(), u.id);
+    drop(lb);
+    store().cv.notify_all();
+    hub().cv.notify_all();
+    Resp { code: 200, body: json!({"ok": true}), cookie: Some(session_cookie(req, "", 0)) }
+}
+
 // ------------------------------------------------------------------ saved teams (per account)
 fn api_teams_get(req: &Req) -> Resp {
     let Some(u) = req.user() else { return fail(401, "log in first") };
@@ -847,8 +874,11 @@ fn api_teams_put(req: &Req) -> Resp {
     if text.len() > 60_000 {
         return err("those teams are too big to save");
     }
-    db().teams.insert(u.id, text.clone());
+    let mut d = db();
+    if !d.users.contains_key(&u.id) { return err("that account is gone"); }
+    d.teams.insert(u.id, text.clone());
     accounts::send(Op::Teams(u.id, text));
+    drop(d);
     ok(json!({"ok": true}))
 }
 
@@ -1023,6 +1053,21 @@ fn api_admin(req: &Req) -> Resp {
                 accounts::send(Op::UnbanIp(ip));
             }
             detail = format!("{target}{}", if reason.is_empty() { String::new() } else { format!(" ({reason})") });
+        }
+        "delete" => {
+            let id = match need_user() { Ok(x) => x, Err(e) => return err(e) };
+            if is_admin(&d.users[&id]) {
+                return err("admin accounts can't be deleted here");
+            }
+            if req.s("confirm") != d.users[&id].name {
+                return err("the typed name doesn't match, nothing was deleted");
+            }
+            if lb.active.contains_key(&id) {
+                return err("that account is in a ranked game, wait until it ends");
+            }
+            lb.queue.retain(|q| q.uid != id);
+            accounts::delete_user(&mut d, id);
+            detail = target.clone();
         }
         "reset_rating" | "set_rating" => {
             let id = match need_user() { Ok(x) => x, Err(e) => return err(e) };
@@ -1406,6 +1451,7 @@ fn handle(mut s: TcpStream) {
         ("POST", "/api/forgot") => api_forgot(&req),
         ("POST", "/api/reset") => api_reset(&req),
         ("POST", "/api/password") => api_password(&req),
+        ("POST", "/api/delete_account") => api_delete_account(&req),
         ("GET", "/api/teams") => api_teams_get(&req),
         ("POST", "/api/teams") => api_teams_put(&req),
         ("POST", "/api/queue/join") => api_queue_join(&req),

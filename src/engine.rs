@@ -552,7 +552,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         if tm.has(p::BLUBBER) {
             r += 10.0;
         }
-        if tm.has(p::CHUBBY) && tm.hp * 2 >= tm.maxhp {
+        if tm.has(p::CHUBBY) && tm.hp * 2 > tm.maxhp {
             r += 15.0;
         }
         if tm.spec.item == it::TUFT_OF_FUR && is_front(tm.slot) {
@@ -666,8 +666,8 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         if am.has(p::BERSERKER) {
             dmg *= 1.0 + (am.maxhp - am.hp) as f64 / am.maxhp as f64;
         }
-        // WAR PAINT: +30% damage at 50% HP or below
-        if am.spec.item == it::WAR_PAINT && am.hp * 2 <= am.maxhp {
+        // WAR PAINT: +30% damage below 50% HP
+        if am.spec.item == it::WAR_PAINT && am.hp * 2 < am.maxhp {
             bonus += 30.0;
         }
         dmg *= 1.0 + bonus / 100.0;
@@ -715,7 +715,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         if tm.known(p::BLUBBER) {
             r += 10.0;
         }
-        if tm.known(p::CHUBBY) && tm.hp * 2 >= tm.maxhp {
+        if tm.known(p::CHUBBY) && tm.hp * 2 > tm.maxhp {
             r += 15.0;
         }
         if tm.k_item && tm.spec.item == it::TUFT_OF_FUR && is_front(tm.slot) {
@@ -759,8 +759,8 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         if am.has(p::BERSERKER) {
             dmg *= 1.0 + (am.maxhp - am.hp) as f64 / am.maxhp as f64;
         }
-        // WAR PAINT: +30% damage at 50% HP or below
-        if am.spec.item == it::WAR_PAINT && am.hp * 2 <= am.maxhp {
+        // WAR PAINT: +30% damage below 50% HP
+        if am.spec.item == it::WAR_PAINT && am.hp * 2 < am.maxhp {
             bonus += 30.0;
         }
         dmg *= 1.0 + bonus / 100.0;
@@ -1095,7 +1095,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     }
                 }
                 Eff::RndBuff { dur, .. } => {
-                    let b = self.rng.below(N_BUFFS);
+                    let b = self.rng.below(BURROW); // any buff but BURROW, like the game's random buff
                     self.apply_buff(t, b, dur, Some(a), false);
                 }
             }
@@ -1329,20 +1329,20 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
             let hpfrac = self.mons[m].hpf();
             match q {
                 p::SHORT_REST => {
-                    if hpfrac <= 0.75 {
+                    if hpfrac < 0.75 {
                         let amt = rnd(self.mons[m].maxhp as f64 * 0.10);
                         self.heal(m, amt, Some(m), false);
                     }
                 }
                 p::LONG_REST => {
-                    if hpfrac <= 0.5 && !self.mons[m].once.has(q) {
+                    if hpfrac < 0.5 && !self.mons[m].once.has(q) {
                         self.mons[m].once.add(q);
                         let amt = self.mons[m].maxhp;
                         self.heal(m, amt, Some(m), false);
                     }
                 }
                 p::APOCALYPSE => {
-                    if hpfrac <= 0.25 {
+                    if hpfrac < 0.25 {
                         for c in self.mons[m].cds.iter_mut() {
                             *c = 0;
                         }
@@ -1357,7 +1357,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     }
                 }
                 p::LAST_STAND => {
-                    if hpfrac <= 0.5 && !self.mons[m].once.has(q) {
+                    if hpfrac < 0.5 && !self.mons[m].once.has(q) {
                         self.mons[m].once.add(q);
                         self.apply_buff(m, INVINCIBLE, 2, Some(m), false);
                     }
@@ -1393,7 +1393,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     }
                 }
                 p::RAINBOW_AURA => {
-                    if hpfrac <= 0.75 {
+                    if hpfrac < 0.75 {
                         self.apply_buff(m, REGEN, 3, Some(m), false);
                     }
                 }
@@ -1420,7 +1420,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     }
                 }
                 p::DRAGOON_SOUL => {
-                    if hpfrac <= 0.5 && !self.mons[m].once.has(q) {
+                    if hpfrac < 0.5 && !self.mons[m].once.has(q) {
                         self.mons[m].once.add(q);
                         self.mons[m].debuffs = [0; N_DEBUFFS];
                         let amt = self.mons[m].maxhp;
@@ -1431,7 +1431,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
             }
         }
         let mon = &self.mons[m];
-        if spec.item == it::PLUMBERRY && mon.hp * 2 <= mon.maxhp && !mon.once_plum {
+        if spec.item == it::PLUMBERRY && mon.hp * 2 < mon.maxhp && !mon.once_plum {
             self.mons[m].once_plum = true;
             let amt = rnd(self.mons[m].maxhp as f64 * 0.15);
             self.heal(m, amt, Some(m), false);
@@ -2359,7 +2359,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         if am.has(p::BERSERKER) {
             dmg *= 1.0 + (am.maxhp - am.hp) as f64 / am.maxhp as f64;
         }
-        if am.spec.item == it::WAR_PAINT && am.hp * 2 <= am.maxhp {
+        if am.spec.item == it::WAR_PAINT && am.hp * 2 < am.maxhp {
             bonus += 30.0;
         }
         dmg *= 1.0 + bonus / 100.0;
@@ -2513,7 +2513,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         if em.known(p::BERSERKER) {
             dmg *= 1.0 + (em.maxhp - em.hp) as f64 / em.maxhp as f64;
         }
-        if em.k_item && em.spec.item == it::WAR_PAINT && em.hp * 2 <= em.maxhp {
+        if em.k_item && em.spec.item == it::WAR_PAINT && em.hp * 2 < em.maxhp {
             bonus += 30.0;
         }
         dmg *= 1.0 + bonus / 100.0;

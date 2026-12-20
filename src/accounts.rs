@@ -82,6 +82,7 @@ impl Db {
 
 pub enum Op {
     User(User),
+    DelUser(i64),
     Session(String, i64, i64),
     DelSession(String),
     Reset(String, i64, i64),
@@ -91,6 +92,7 @@ pub enum Op {
     UnbanIp(String),
     AdminLog(String, String, String),
     Teams(i64, String),
+    DelTeams(i64),
 }
 
 pub struct Store {
@@ -272,6 +274,23 @@ pub fn end_sessions_of(db: &mut Db, uid: i64) {
         send(Op::DelSession(h));
     }
 }
+/// delete an account for good (admin): its login, sessions, password resets and saved teams.
+/// Its matches stay, so opponents keep their rating and record; it shows as "?" in match lists.
+pub fn delete_user(db: &mut Db, uid: i64) {
+    end_sessions_of(db, uid);
+    let resets: Vec<String> = db.resets.iter().filter(|(_, (u, _))| *u == uid).map(|(h, _)| h.clone()).collect();
+    for h in resets {
+        db.resets.remove(&h);
+        send(Op::DelReset(h));
+    }
+    if db.teams.remove(&uid).is_some() {
+        send(Op::DelTeams(uid));
+    }
+    if db.users.remove(&uid).is_some() {
+        send(Op::DelUser(uid));
+    }
+    db.version += 1;
+}
 pub fn new_reset(db: &mut Db, uid: i64) -> String {
     let token = random_hex(32);
     let h = hash_token(&token);
@@ -377,6 +396,8 @@ fn op_sql(op: &Op) -> (&'static str, Vec<Value>) {
     match op {
         Op::User(u) => ("INSERT INTO users (id,name,email,pw,rating,wins,losses,draws,banned,ban_reason,created,last_ip) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT (id) DO UPDATE SET name=$2,email=$3,pw=$4,rating=$5,wins=$6,losses=$7,draws=$8,banned=$9,ban_reason=$10,last_ip=$12",
                         vec![json!(u.id), json!(u.name), json!(u.email), json!(u.pw), json!(u.rating), json!(u.wins), json!(u.losses), json!(u.draws), json!(u.banned), json!(u.ban_reason), json!(u.created), json!(u.last_ip)]),
+        Op::DelUser(u) => ("DELETE FROM users WHERE id=$1", vec![json!(u)]),
+        Op::DelTeams(u) => ("DELETE FROM teams WHERE uid=$1", vec![json!(u)]),
         Op::Session(h, u, e) => ("INSERT INTO sessions (hash,uid,expires) VALUES ($1,$2,$3) ON CONFLICT (hash) DO NOTHING", vec![json!(h), json!(u), json!(e)]),
         Op::DelSession(h) => ("DELETE FROM sessions WHERE hash=$1", vec![json!(h)]),
         Op::Reset(h, u, e) => ("INSERT INTO resets (hash,uid,expires) VALUES ($1,$2,$3) ON CONFLICT (hash) DO NOTHING", vec![json!(h), json!(u), json!(e)]),
@@ -471,7 +492,8 @@ pub fn init(data_dir: &std::path::Path) {
             println!("accounts: local file {path} ({} users) - set DATABASE_URL to use Neon", db.users.len());
         }
     }
-    db.next_uid = db.users.keys().max().copied().unwrap_or(0);
+    // also past the ids of deleted accounts that still have matches, so a new account never takes over old matches
+    db.next_uid = db.users.keys().copied().chain(db.matches.iter().flat_map(|m| m.p)).max().unwrap_or(0);
     db.next_mid = db.matches.iter().map(|m| m.id).max().unwrap_or(0);
     let (tx, rx) = channel::<Op>();
     STORE.set(Store { db: Mutex::new(db), cv: Condvar::new(), tx: Mutex::new(tx) }).ok().expect("init once");

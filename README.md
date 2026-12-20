@@ -13,7 +13,7 @@ Live site: https://monsterpatchpvp.com
   copy, rename, random team. Edits are kept only when you press SAVE TEAM. Logged in, your teams are saved to your account and load on any device;
   as a guest they're kept in this browser and added to your account the first time you log in.
 - **LEADERBOARD** — live top 100, your rank, players online and in the queue.
-- **ACCOUNT** — sign up (username, password, email for password resets), log in, change password.
+- **ACCOUNT** — sign up (username, password, email for password resets), log in, change password, delete the account.
 - **ADMIN** — only for the admin account (see "Admin").
 
 ## Battle rules
@@ -33,7 +33,7 @@ A random check of 300 battles gave identical results to the sim. `cargo test` ch
 List admin usernames in `data/admins.txt` (one per line; `ADMIN_USERS` also works). Only an account that already exists when the server starts becomes
 admin (locked to the account, so nobody can take the name later): sign up first, then add the name and redeploy
 (then redeploy). Admin tools: search players, see their matches, ban/unban (with reason,
-optional IP ban; bans end their sessions), reset or set rating, void one match or all of a player's
+optional IP ban; bans end their sessions), delete an account for good (no IP ban; its past matches stay), reset or set rating, void one match or all of a player's
 matches. Every admin action is logged.
 
 ## Security

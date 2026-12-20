@@ -356,30 +356,103 @@ fn shield_bash_triggers_on_shielded() {
     assert!(plain.mons[0].shield > 0 && !plain.mons[0].has_any_buff());
 }
 #[test]
-fn hp_limits_count_the_exact_value() {
+fn hp_limits_follow_the_text() {
     assert_eq!((rnd(10.5), rnd(11.5), rnd(10.51), rnd(0.4)), (10, 12, 11, 0));
-    // TURN START passives: "less than X%" includes exactly X% in the game
-    let at = |ps: &[&str], n: i64, d: i64| {
-        let mut x = board(spec(FOE, ps, &["BONK"]), foe(), 1);
+    // "less than X%": nothing at exactly X%, works one HP below
+    let at = |ps: &[&str], item: Option<&str>, hp: i64| {
+        let mut x = board(spec_item(FOE, ps, &["BONK"], item), foe(), 1);
         x.mons[0].maxhp = 200;
-        x.mons[0].hp = 200 * n / d;
+        x.mons[0].hp = hp;
         x.mons[0].cds[0] = 2;
-        x
+        x.turn_start_passives(0);
+        let m = &x.mons[0];
+        (m.hp, m.buffs[INVINCIBLE], m.buffs[REGEN], m.cds[0])
     };
-    let mut x = at(&["SHORT REST"], 3, 4); x.turn_start_passives(0); assert_eq!(x.mons[0].hp, 170);
-    let mut x = at(&["LONG REST"], 1, 2); x.turn_start_passives(0); assert_eq!(x.mons[0].hp, 200);
-    let mut x = at(&["DRAGOON SOUL"], 1, 2); x.turn_start_passives(0); assert_eq!(x.mons[0].hp, 200);
-    let mut x = at(&["LAST STAND"], 1, 2); x.turn_start_passives(0); assert_eq!(x.mons[0].buffs[INVINCIBLE], 2);
-    let mut x = at(&["RAINBOW AURA"], 3, 4); x.turn_start_passives(0); assert_eq!(x.mons[0].buffs[REGEN], 3);
-    let mut x = at(&["APOCALYPSE"], 1, 4); x.turn_start_passives(0); assert_eq!(x.mons[0].cds[0], 0);
-    // and one HP above the limit does nothing
-    let mut x = at(&["SHORT REST"], 3, 4); x.mons[0].hp += 1; x.turn_start_passives(0); assert_eq!(x.mons[0].hp, 151);
-    // CHUBBY: on at exactly 50%, off below
+    for (p, lim, below) in [("SHORT REST", 150, (169, 0, 0, 2)), ("LONG REST", 100, (200, 0, 0, 2)), ("DRAGOON SOUL", 100, (200, 0, 0, 2)),
+        ("LAST STAND", 100, (99, 2, 0, 2)), ("RAINBOW AURA", 150, (149, 0, 3, 2)), ("APOCALYPSE", 50, (49, 0, 0, 0))] {
+        assert_eq!(at(&[p], None, lim), (lim, 0, 0, 2), "{p} at the limit");
+        assert_eq!(at(&[p], None, lim - 1), below, "{p} below");
+    }
+    assert_eq!(at(&[], Some("PLUMBERRY"), 100).0, 100);
+    assert_eq!(at(&[], Some("PLUMBERRY"), 99).0, 129);
+    // CHUBBY: "greater than 50%"; WAR PAINT: "below 50%"
     let g = game();
-    let (b, c) = (spec(FOE, &[], &["BONK"]), spec(FOE, &["CHUBBY"], &["BONK"]));
-    let dmg = |t: &'static Spec, hp: i64| { let mut x = board(b, t, 1); x.mons[1].maxhp = 200; x.mons[1].hp = hp; x.base_damage(0, 1, &g.moves["BONK"], 40) };
-    assert!((dmg(c, 100) - dmg(b, 100) * 0.85).abs() < 1e-6);
-    assert_eq!(dmg(c, 99), dmg(b, 99));
+    let (b, c, w) = (spec(FOE, &[], &["BONK"]), spec(FOE, &["CHUBBY"], &["BONK"]), spec_item(FOE, &[], &["BONK"], Some("WAR PAINT")));
+    let dmg = |a: &'static Spec, ahp: i64, t: &'static Spec, hp: i64| {
+        let mut x = board(a, t, 1);
+        for i in [0, 1] { x.mons[i].maxhp = 200; }
+        x.mons[0].hp = ahp;
+        x.mons[1].hp = hp;
+        x.base_damage(0, 1, &g.moves["BONK"], 40)
+    };
+    let d = dmg(b, 200, b, 200);
+    assert!((dmg(b, 200, c, 101) - d * 0.85).abs() < 1e-6);
+    assert_eq!(dmg(b, 200, c, 100), d);
+    assert_eq!(dmg(w, 100, b, 200), d);
+    assert!((dmg(w, 99, b, 200) - d * 1.3).abs() < 1e-6);
+}
+
+/// moves and passives that do nothing (or the wrong thing) in the live v0.829 build: here they follow their text
+#[test]
+fn broken_in_game_follow_the_text() {
+    let n = 2000;
+    // share of plays (that hit) in which `hit` is true
+    let rate = |mv: &str, pas: &[&str], setup: &dyn Fn(&mut B), tgt: Option<usize>, hit: &dyn Fn(&B) -> bool| {
+        let a = spec(FOE, pas, &[mv]);
+        let mut k = 0;
+        for seed in 1..=n {
+            let mut x = board(a, foe(), seed);
+            for m in x.mons.iter_mut() { m.maxhp = 100_000; m.hp = 90_000; }
+            setup(&mut x);
+            assert!(x.resolve(0, 0, tgt), "{mv}");
+            k += hit(&x) as i32;
+        }
+        k as f64 / n as f64
+    };
+    let near = |v: f64, want: f64, what: &str| assert!((v - want).abs() < 0.05, "{what}: {v} wanted {want}");
+    let buffs = |x: &mut B| for i in [1, 2] { x.mons[i].buffs[ATKUP] = 3; x.mons[i].buffs[MAGUP] = 3; };
+    let nb = |x: &B, i: usize| x.mons[i].buffs.iter().filter(|&&b| b > 0).count();
+    for mv in ["WHIRL", "DOOMSDAY", "SOUL PUNCH", "RAZOR", "GLITTER", "QUADRA LANCE"] {
+        let m = &game().moves[mv];
+        let (ch, want) = match mv { "GLITTER" => (50, 1), "QUADRA LANCE" => (25, 1), _ => (100, 1) };
+        assert!(m.effects.contains(&Eff::RmBuff { n: want, ch }), "{mv}");
+        let t = if m.target == Tgt::SE { Some(1) } else { None };
+        assert!(rate(mv, &[], &buffs, t, &|x| nb(x, 1) + nb(x, 2) < 4) > 0.6, "{mv}");
+    }
+    // own side: 2 debuffs, one is removed (the caster is the only ally)
+    let debs = |x: &mut B| { x.mons[0].debuffs[SLOW] = 3; x.mons[0].debuffs[BLIND] = 0; x.mons[0].debuffs[POISON] = 3; };
+    let nd = |x: &B| x.mons[0].debuffs.iter().filter(|&&b| b > 0).count();
+    for (mv, want) in [("WISPS", 1.0), ("MAGIC SONG", 1.0), ("BLOSSOM", 0.5), ("AETHER HEAL", 0.5)] {
+        let t = if game().moves[mv].target == Tgt::SA { Some(0) } else { None };
+        near(rate(mv, &[], &debs, t, &|x| nd(x) == 1), want, mv);
+    }
+    for (mv, left) in [("SCATHE", 1), ("SKEWER", 2)] {
+        near(rate(mv, &[], &|x| x.tokens[1] = [1, 1, 1, 0], Some(1), &|x| x.tokens[1].iter().sum::<i64>() == left), 0.98, mv);
+    }
+    near(rate("CRUSHING JAWS", &[], &|x| x.tokens[1] = [2, 2, 1, 0], Some(1), &|x| x.tokens[1].iter().sum::<i64>() == 2), 0.94, "CRUSHING JAWS");
+    near(rate("ARCANA", &[], &|_| {}, None, &|x| x.mons[1].debuffs[RESBRK] == 2), 0.49, "ARCANA");
+    let g = |x: &B| nb(x, 0) == 1 && x.mons[0].buffs[BURROW] == 0;
+    near(rate("GRAND AURA", &[], &|_| {}, None, &g), 1.0, "GRAND AURA");
+    near(rate("LICK", &[], &buffs, Some(1), &|x| nb(x, 1) == 0), 0.49, "LICK buffs");
+    near(rate("LICK", &[], &|x| x.tokens[1] = [1, 1, 1, 0], Some(1), &|x| x.tokens[1] == [0; 4]), 0.49, "LICK tokens");
+    // SLUGGER shuffles and the move keeps its own effect
+    let s = |x: &B| x.mons[1].slot != 2;
+    near(rate("LICK", &["SLUGGER"], &buffs, Some(1), &s), 0.98, "SLUGGER + LICK");
+    near(rate("HEX", &["SLUGGER"], &buffs, Some(1), &|x| s(x) && nb(x, 1) == 0), 0.98, "SLUGGER + HEX");
+    // RADIANCE: the caster's other cooldown goes down by 1
+    let mut x = board(spec(FOE, &[], &["RADIANCE", "EXPUNGE"]), foe(), 1);
+    x.mons[0].cds[1] = 3;
+    assert!(x.resolve(0, 0, None));
+    assert_eq!(x.mons[0].cds[1], 2);
+    // DARKNESS: +2% each (10 tokens: 2% + 20%)
+    near(rate("BONK", &[], &|x| x.tokens[1][DARKNESS] = 10, Some(1), &|x| x.mons[1].hp == 90_000), 0.22, "DARKNESS");
+    // COPYCAT, EXOSKELETON
+    let x = hitting(foe(), spec(FOE, &["COPYCAT"], &["BONK"]), |x| x.mons[0].buffs[DEFUP] = 3, Some(1));
+    assert_eq!(x.mons[1].buffs[DEFUP], 3);
+    let e = spec(FOE, &["EXOSKELETON"], &["BONK"]);
+    let mut x = board(e, foe(), 1);
+    x.battle_start();
+    assert_eq!(x.mons[0].shield, rnd(e.stats[DEF] as f64 * 0.25));
 }
 
 #[test]

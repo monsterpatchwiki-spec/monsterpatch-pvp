@@ -229,6 +229,12 @@ $('btnSignup').onclick = async () => {
   try { setMe(await api('/api/signup', { name: $('suName').value.trim(), email: $('suEmail').value.trim(), password: $('suPass').value })); $('suPass').value = ''; showTab('ranked'); lobbyMsg(`Welcome, ${ME.name}!`, true); }
   catch (e) { lobbyMsg(e.message); }
 };
+$('btnDelete').onclick = async () => {
+  if (!$('delPass').value) return lobbyMsg('Type your password first.');
+  if (!confirm(`Delete ${ME.name} for good? This can't be undone.`)) return;
+  try { await api('/api/delete_account', { password: $('delPass').value }); $('delPass').value = ''; ME = null; queueOn = false; renderAccount(); showTab('ranked'); lobbyMsg('Your account was deleted.', true); WS.reset(); }
+  catch (e) { lobbyMsg(e.message); }
+};
 $('btnLogout').onclick = async () => { await api('/api/logout', {}).catch(() => { }); ME = null; queueOn = false; renderAccount(); showTab('ranked'); WS.reset(); };
 $('lnkForgot').onclick = e => { e.preventDefault(); $('forgotBox').classList.toggle('hidden'); };
 $('btnForgot').onclick = async () => {
@@ -343,7 +349,8 @@ async function adminSearch() {
       ${u.banned ? `<button class="btn small" data-ad="unban" data-u="${esc(u.name)}">UNBAN</button>` : `<button class="btn small danger" data-ad="ban" data-u="${esc(u.name)}">BAN</button>`}
       <button class="btn small" data-ad="reset_rating" data-u="${esc(u.name)}">RESET RATING</button>
       <button class="btn small" data-ad="set_rating" data-u="${esc(u.name)}">SET RATING</button>
-      <button class="btn small" data-ad="void_all" data-u="${esc(u.name)}">VOID ALL GAMES</button></td></tr>`).join('') || '<tr><td colspan="7" class="note">No players found.</td></tr>';
+      <button class="btn small" data-ad="void_all" data-u="${esc(u.name)}">VOID ALL GAMES</button>
+      <button class="btn small danger" data-ad="delete" data-u="${esc(u.name)}">DELETE</button></td></tr>`).join('') || '<tr><td colspan="7" class="note">No players found.</td></tr>';
     adminMatches('');
     const l = await api('/api/admin/log');
     $('adLog').innerHTML = l.log.map(x => `<div>${when(x.at)} · ${esc(x.admin)} · ${esc(x.action)} · ${esc(x.detail)}</div>`).join('') || 'Nothing yet.';
@@ -373,6 +380,10 @@ document.addEventListener('click', async ev => {
     const r = prompt(`New rating for ${user}:`, '1000');
     if (r === null) return;
     body.rating = +r;
+  } else if (action === 'delete') {
+    const t = prompt(`Delete ${user} for good? The account and its saved teams are removed, and this can't be undone. No IP is blocked. Type the name to confirm:`);
+    if (t === null) return;
+    body.confirm = t.trim();
   } else if (action === 'void_match') {
     if (!confirm(`Void match ${b.dataset.m}? Both players' rating change and win/loss are undone.`)) return;
     body.match = +b.dataset.m;
