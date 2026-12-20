@@ -20,7 +20,7 @@ Live site: https://monsterpatchpvp.com
 Straight from the sim engine: turn meter order, front/back cover (back MoNs can only be targeted when
 nothing stands in front), cooldowns, passives, items, tokens, shields. Everyone is level 100. Only fully
 evolved MoNs. CHAMPION RING is blocked. Slots: 1/3 back, 2/4 front; 1/2 top row, 3/4 bottom row.
-A random check of 300 battles gave identical results to the sim. `cargo test` checks the v0.828 rules one by one.
+A random check of 300 battles gave identical results to the sim. `cargo test` checks the v0.829 rules one by one.
 
 ## Team rules (same as the sim)
 - The starting move, plus one pick from each level-up row (move, stat or passive rows).

@@ -69,8 +69,9 @@ pub fn stat_debuff(s: usize) -> Option<usize> {
 
 /// JavaScript Math.round (half up)
 #[inline]
+/// the game's RoundToInt: a 32-bit number, exact halves go to the even side
 pub fn rnd(x: f64) -> i64 {
-    (x + 0.5).floor() as i64
+    (x as f32).round_ties_even() as i64
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -164,6 +165,8 @@ pub struct Move {
     pub bomb: bool,
     /// separate damage multiplier (BOMB SCALING x1.2)
     pub mul: f64,
+    /// KAIJU STANCE beam (v0.829): -25% damage when the move starts with 2+ targets
+    pub kaiju: bool,
     /// the move as it is when its token changes its target (DELUGE with a SHELL hits ALL ENEMIES, and
     /// since v0.828 passives see that target: DRENCH applies, single-target passives don't)
     pub alt: Option<Box<Move>>,
@@ -553,7 +556,7 @@ impl Game {
                 power, trig, stat, target, cd, tag, effects, consume, faint, crit_bonus: 0, dmg_pct: 0.0,
                 hit_extra: Vec::new(), slugger: false, is_song, damaging: cat == 0 && (power > 0 || shielded_power > 0),
                 drain_heal: drain("HEAL equal to 50% of the damage dealt"), drain_shield: drain("Gain SHIELD equal to 50% of the damage dealt"),
-                expunge: txt.starts_with("Trigger up to 3 of the target's POISON"), shielded_power, feral: false, bomb: false, mul: 1.0, alt: None,
+                expunge: txt.starts_with("Trigger up to 3 of the target's POISON"), shielded_power, feral: false, bomb: false, mul: 1.0, kaiju: false, alt: None,
             });
         }
         let nh = houses.len();
@@ -600,7 +603,7 @@ impl Game {
         if m == 4.0 {
             3.0
         } else if m == 0.25 {
-            0.33
+            1.0 / 3.0
         } else {
             m
         }
@@ -663,7 +666,10 @@ impl Game {
                     "RES BREAKER" if !mv.phys => mv.hit_extra.push(Eff::Debuff { d: RESBRK, dur: 2, ch: 50 }),
                     "SLUGGER" if mv.target == Tgt::SE => mv.slugger = true,
                     "LIMIT BREAK" if mv.damaging => mv.power += 10,
-                    "KAIJU STANCE" if n.contains("BEAM") || mv.tag == "BEAM" => mv.target = Tgt::AE,
+                    "KAIJU STANCE" if n.contains("BEAM") || mv.tag == "BEAM" => {
+                        mv.target = Tgt::AE;
+                        mv.kaiju = true;
+                    }
                     "SHARP TEETH" if mv.has_tag("BITE") || n.contains("BITE") => mv.dmg_pct += 30.0, // v0.825: +30% damage
                     "DRAGON EYE" if self.houses[mv.house] == "Dragoon" => mv.crit_bonus += 25,
                     "AUTO FLARE" if mv.tag == "FLARE" => mv.trig += 2,
@@ -849,15 +855,15 @@ fn bulk_score(s: &Spec, ps: &[&str], item: Option<&str>) -> f64 {
     let hp = s.maxhp as f64;
     let mut de = s.stats[DEF] as f64;
     let mut re = s.stats[RES] as f64;
-    if has("GUARD") || has("BRUISER") || has("ROCK ARMOR") || has("OVERGUARD") { de *= 1.25; }
-    if has("BARRIER") || has("ROCK ARMOR") || has("OVERGUARD") { re *= 1.25; }
+    if has("GUARD") || has("BRUISER") || has("ROCK ARMOR") || has("OVERGUARD") { de *= 1.5; }
+    if has("BARRIER") || has("ROCK ARMOR") || has("OVERGUARD") { re *= 1.5; }
     let mut shield = 0.0;
     if has("QUICK SHIELD") { shield += 0.10 * hp; }
     if has("FOREST GUARD") { shield += 0.15 * hp; }
     if has("EXOSKELETON") { shield += 0.25 * s.stats[DEF] as f64; }
     if has("STALWART") { shield += 0.15 * hp; }
     if has("HEAVY PLATE") { shield += 0.20 * hp; }
-    if item == Some("NOCONUT") { shield += 0.15 * hp; }
+    if item == Some("NOCONUT") { shield += 0.075 * hp; } // 15%, half the time
     if item == Some("IRON BARK") { shield += 0.10 * hp; }
     let mut red = 0.0;
     if has("BLUBBER") { red += 10.0; }

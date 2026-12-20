@@ -1,4 +1,4 @@
-//! v0.828 rules, checked one by one on hand-made boards (`cargo test`). Same file in the sim, except the game AI tests at the end (PvP only).
+//! v0.829 rules, checked one by one on hand-made boards (`cargo test`). Same file in the sim, except the game AI tests at the end (PvP only).
 use super::*;
 use crate::rng::PyRandom;
 
@@ -67,7 +67,7 @@ fn drain_moves() {
     let x = hitting(spec("Adamantis", &["COUNTER STANCE"], &["SHIELD BASH"]), foe(), |_| (), Some(1));
     let dealt = x.mons[1].maxhp - x.mons[1].hp;
     assert_eq!(x.mons[0].shield, rnd(dealt as f64 * 0.5).max(1));
-    assert_eq!(x.mons[0].buffs[ATKUP], 0, "not an ON SHIELDED gain");
+    assert_eq!(x.mons[0].buffs[ATKUP], 3, "v0.829: an ON SHIELDED gain");
     let x = hitting(spec("Flamora", &[], &["NECTAR DRAIN"]), foe(), |b| { b.mons[0].hp = 10; b.mons[1].buffs[INVINCIBLE] = 0; }, Some(1));
     assert!(x.mons[0].hp > 10);
 }
@@ -294,11 +294,125 @@ fn berserker_multiplies() {
 }
 
 #[test]
-fn kaiju_stance_keeps_full_damage() {
+fn kaiju_stance_cut_with_multiple_targets() {
     let (a, b) = (spec("Gaiazard", &[], &["LUSTER BEAM"]), spec("Gaiazard", &["KAIJU STANCE"], &["LUSTER BEAM"]));
     assert_eq!(b.moves[0].target, Tgt::AE);
-    let d = |s: &'static Spec| board(s, foe(), 1).base_damage(0, 1, &s.moves[0], 50);
-    assert!((d(b) - d(a)).abs() < 1e-9);
+    let d = |s: &'static Spec, alone: bool| {
+        let mut x = board(s, foe(), 1);
+        if alone { x.mons[2].alive = false; x.mons[2].hp = 0; }
+        x.base_damage(0, 1, &s.moves[0], 50)
+    };
+    assert!((d(b, false) - 0.75 * d(a, false)).abs() < 1e-9);
+    assert!((d(b, true) - d(a, true)).abs() < 1e-9, "one target: full damage");
+    // the cut is set when the move starts: the first foe fainting mid-move does not lift it
+    let hit = |kill: bool| {
+        let mut x = board(b, foe(), 7);
+        for i in [1, 2] { x.mons[i].maxhp = 100_00; x.mons[i].hp = 100_00; }
+        if kill { x.mons[1].hp = 1; }
+        assert!(x.resolve(0, 0, None));
+        assert_eq!(x.mons[1].alive, !kill);
+        assert!(!x.kaiju_on);
+        100_00 - x.mons[2].hp
+    };
+    assert_eq!(hit(true), hit(false));
+}
+
+// ---- v0.829
+#[test]
+fn up_and_break_are_half() {
+    let mut x = board(foe(), foe(), 1);
+    for (s, b, d) in [(ATK, ATKUP, ATKBRK), (MAG, MAGUP, MAGBRK), (DEF, DEFUP, DEFBRK), (RES, RESUP, RESBRK), (SPD, HASTE, SLOW)] {
+        let v = x.mons[0].spec.stats[s] as f64;
+        assert_eq!(x.mons[0].eff(s), v);
+        x.mons[0].buffs[b] = 2;
+        let up = (v * 1.5).round_ties_even();
+        assert_eq!(x.mons[0].eff(s), up);
+        x.mons[0].debuffs[d] = 2;
+        assert_eq!(x.mons[0].eff(s), (up * 0.5).round_ties_even());
+        x.mons[0].buffs[b] = 0;
+        assert_eq!(x.mons[0].eff(s), (v * 0.5).round_ties_even());
+        x.mons[0].debuffs[d] = 0;
+    }
+}
+#[test]
+fn wonder_chirp_never_gives_burrow() {
+    let a = spec(FOE, &["WONDER CHIRP"], &["BONK"]);
+    let mut seen = [0; N_BUFFS];
+    for seed in 1..600 {
+        let mut x = board(a, foe(), seed);
+        x.battle_start();
+        for b in 0..N_BUFFS { seen[b] += (x.mons[0].buffs[b] > 0) as i32; }
+    }
+    assert_eq!(seen[BURROW], 0);
+    assert!((0..N_BUFFS).filter(|&b| b != BURROW).all(|b| seen[b] > 20), "{seen:?}");
+}
+#[test]
+fn shield_bash_triggers_on_shielded() {
+    let a = spec(FOE, &["COUNTER STANCE", "OVERGUARD"], &["SHIELD BASH"]);
+    let x = hitting(a, foe(), |_| {}, Some(1));
+    let m = &x.mons[0];
+    assert!(m.shield > 0 && m.buffs[ATKUP] > 0 && m.buffs[DEFUP] > 0 && m.buffs[RESUP] > 0);
+    let plain = hitting(spec(FOE, &[], &["SHIELD BASH"]), foe(), |_| {}, Some(1));
+    assert!(plain.mons[0].shield > 0 && !plain.mons[0].has_any_buff());
+}
+#[test]
+fn hp_limits_count_the_exact_value() {
+    assert_eq!((rnd(10.5), rnd(11.5), rnd(10.51), rnd(0.4)), (10, 12, 11, 0));
+    // TURN START passives: "less than X%" includes exactly X% in the game
+    let at = |ps: &[&str], n: i64, d: i64| {
+        let mut x = board(spec(FOE, ps, &["BONK"]), foe(), 1);
+        x.mons[0].maxhp = 200;
+        x.mons[0].hp = 200 * n / d;
+        x.mons[0].cds[0] = 2;
+        x
+    };
+    let mut x = at(&["SHORT REST"], 3, 4); x.turn_start_passives(0); assert_eq!(x.mons[0].hp, 170);
+    let mut x = at(&["LONG REST"], 1, 2); x.turn_start_passives(0); assert_eq!(x.mons[0].hp, 200);
+    let mut x = at(&["DRAGOON SOUL"], 1, 2); x.turn_start_passives(0); assert_eq!(x.mons[0].hp, 200);
+    let mut x = at(&["LAST STAND"], 1, 2); x.turn_start_passives(0); assert_eq!(x.mons[0].buffs[INVINCIBLE], 2);
+    let mut x = at(&["RAINBOW AURA"], 3, 4); x.turn_start_passives(0); assert_eq!(x.mons[0].buffs[REGEN], 3);
+    let mut x = at(&["APOCALYPSE"], 1, 4); x.turn_start_passives(0); assert_eq!(x.mons[0].cds[0], 0);
+    // and one HP above the limit does nothing
+    let mut x = at(&["SHORT REST"], 3, 4); x.mons[0].hp += 1; x.turn_start_passives(0); assert_eq!(x.mons[0].hp, 151);
+    // CHUBBY: on at exactly 50%, off below
+    let g = game();
+    let (b, c) = (spec(FOE, &[], &["BONK"]), spec(FOE, &["CHUBBY"], &["BONK"]));
+    let dmg = |t: &'static Spec, hp: i64| { let mut x = board(b, t, 1); x.mons[1].maxhp = 200; x.mons[1].hp = hp; x.base_damage(0, 1, &g.moves["BONK"], 40) };
+    assert!((dmg(c, 100) - dmg(b, 100) * 0.85).abs() < 1e-6);
+    assert_eq!(dmg(c, 99), dmg(b, 99));
+}
+
+#[test]
+fn chaos_and_wonder_chirp_last_one_turn() {
+    for seed in 1..40 {
+        let mut x = board(spec(FOE, &["CHAOS"], &["BONK"]), foe(), seed);
+        x.turn_start_passives(0);
+        assert_eq!(x.mons[1..].iter().flat_map(|m| m.debuffs.iter()).sum::<i64>(), 1);
+        let mut x = board(spec(FOE, &["WONDER CHIRP"], &["BONK"]), foe(), seed);
+        x.battle_start();
+        assert_eq!(x.mons[0].buffs.iter().sum::<i64>(), 1);
+    }
+}
+
+#[test]
+fn double_resist_is_a_third() {
+    let g = game();
+    let lo = (0..g.houses.len()).flat_map(|a| (0..g.houses.len()).flat_map(move |b| (0..g.houses.len()).map(move |c| g.house_mult(a, &[b, c]))))
+        .fold(9.0, f64::min);
+    assert!((lo - 1.0 / 3.0).abs() < 1e-9, "{lo}");
+}
+
+#[test]
+fn noconut_is_a_coin_flip() {
+    let a = spec_item(FOE, &[], &["BONK"], Some("NOCONUT"));
+    let mut n = 0;
+    for seed in 1..=1000 {
+        let mut x = board(a, foe(), seed);
+        x.battle_start();
+        let m = &x.mons[0];
+        if m.shield > 0 { n += 1; assert_eq!(m.shield, (m.maxhp as f64 * 0.15).round() as i64); }
+    }
+    assert!((430..570).contains(&n), "{n}");
 }
 
 // ---- the game's own AI

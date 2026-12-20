@@ -10,6 +10,9 @@ pub const FRONT: [u8; 2] = [2, 4];
 pub const MAX_TURNS: u32 = 250;
 const CRIT_BASE: i64 = 10;
 const CRIT_MULT: f64 = 1.5;
+/// the game's boostMod / breakMod (ATK/MAG/DEF/RES UP and BREAK, HASTE, SLOW); same as the damage calc
+const UP_MULT: f64 = 1.5;
+const BRK_MULT: f64 = 0.5;
 /// v0.828: one hit or status tick never does more than this
 const DMG_CAP: i64 = 999;
 const BASE_MISS: i64 = 2;
@@ -118,27 +121,28 @@ impl<'a> Mon<'a> {
     fn dot_n_known(&self, d: usize) -> i64 {
         self.known(dot_max(d)) as i64 + self.known(p::MAX_POLLEN) as i64
     }
-    /// effective stat (x1.25 per UP, x0.75 per BREAK); HP = max HP (BELLY FLOP)
+    /// effective stat as the game does it: LEVIATHAN (SPD), then UP x1.5, then BREAK x0.5, rounded each time, at least 1;
+    /// HP = max HP (BELLY FLOP)
     #[inline]
     pub fn eff(&self, s: usize) -> f64 {
         if s == HP {
             return self.maxhp as f64;
         }
         let mut v = self.spec.stats[s] as f64;
+        if s == SPD && self.has(p::LEVIATHAN) {
+            v = (v * (1.0 + (self.maxhp - self.hp) as f64 / self.maxhp as f64)).round_ties_even();
+        }
         if let Some(b) = stat_buff(s) {
             if self.buffs[b] > 0 {
-                v *= 1.25;
+                v = (v * UP_MULT).round_ties_even();
             }
         }
         if let Some(d) = stat_debuff(s) {
             if self.debuffs[d] > 0 {
-                v *= 0.75;
+                v = (v * BRK_MULT).round_ties_even();
             }
         }
-        if s == SPD && self.has(p::LEVIATHAN) {
-            v *= 1.0 + (self.maxhp - self.hp) as f64 / self.maxhp as f64;
-        }
-        v
+        v.max(1.0)
     }
     #[inline]
     pub fn eff_spd(&self) -> f64 {
@@ -214,6 +218,8 @@ pub struct Battle<'a, 'g, R: Rng> {
     /// best kill this mon can take right now, if any (look-ahead rule: a set-up only beats it
     /// if its kill is more dangerous or harder to remove)
     now_kill: Option<(f64, f64)>,
+    /// KAIJU STANCE: the beam being resolved started with 2+ targets (the cut then holds for the whole move)
+    kaiju_on: bool,
     /// look-ahead: value of swapping each teammate out of danger this turn (filled in choose)
     swap_bonus: Vec<f64>,
     /// PvP only: (hp, shield) of every mon after each hit of a multi-hit damage move (for the client's hit-by-hit animation)
@@ -238,7 +244,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         }
         let n = mons.len();
         Battle { g, rng, mons, sides, tokens: [[0; 4]; 2], turn_count: 0, winner: -2, order: Vec::new(), log: None,
-                 dang: vec![f64::NAN; n], hard: vec![0.0; n], dang_on: false, look_used: 0, kill_seen: std::cell::Cell::new(false),
+                 dang: vec![f64::NAN; n], hard: vec![0.0; n], dang_on: false, look_used: 0, kaiju_on: false, kill_seen: std::cell::Cell::new(false),
                  kill_pri: std::cell::Cell::new((-1.0, -1.0)), now_kill: None, swap_bonus: vec![0.0; n], hit_log: None }
     }
 
@@ -546,7 +552,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         if tm.has(p::BLUBBER) {
             r += 10.0;
         }
-        if tm.has(p::CHUBBY) && tm.hp * 2 > tm.maxhp {
+        if tm.has(p::CHUBBY) && tm.hp * 2 >= tm.maxhp {
             r += 15.0;
         }
         if tm.spec.item == it::TUFT_OF_FUR && is_front(tm.slot) {
@@ -566,6 +572,9 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         let (tax, cover, ward) = *SPREAD_CFG;
         let spread = if *SPREAD_AE_ONLY { mv.target == Tgt::AE } else { matches!(mv.target, Tgt::FE | Tgt::BE | Tgt::AE) };
         let mut m = 1.0;
+        if mv.kaiju && (self.kaiju_on || self.sides[1 - self.mons[a].side].iter().filter(|&&i| self.mons[i].alive).count() > 1) {
+            m = 0.75;
+        }
         if mv.target == Tgt::RE && mv.trig > 1 && !SPREAD_CURVE.is_empty() && *RANDOM_CURVE {
             // random multi-hit: expected number of different foes hit, rounded (n foes, h hits: n * (1 - (1 - 1/n)^h))
             let n = self.living(1 - self.mons[a].side).len().max(1) as f64;
@@ -677,12 +686,12 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         let mut v = tm.spec.est[s] as f64;
         if let Some(b) = stat_buff(s) {
             if tm.buffs[b] > 0 {
-                v *= 1.25;
+                v *= UP_MULT;
             }
         }
         if let Some(d) = stat_debuff(s) {
             if tm.debuffs[d] > 0 {
-                v *= 0.75;
+                v *= BRK_MULT;
             }
         }
         v
@@ -706,7 +715,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         if tm.known(p::BLUBBER) {
             r += 10.0;
         }
-        if tm.known(p::CHUBBY) && tm.hp * 2 > tm.maxhp {
+        if tm.known(p::CHUBBY) && tm.hp * 2 >= tm.maxhp {
             r += 15.0;
         }
         if tm.k_item && tm.spec.item == it::TUFT_OF_FUR && is_front(tm.slot) {
@@ -903,15 +912,8 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                 self.heal(a, rnd(dealt as f64 * mv.drain_heal).max(1), Some(a), false);
             }
             if mv.drain_shield > 0.0 {
-                // not an ON SHIELDED gain in the game (no COUNTER STANCE / OVERGUARD), but STEEL SKIN counts
-                let mut amt = rnd(dealt as f64 * mv.drain_shield).max(1);
-                if self.mons[a].has(p::STEEL_SKIN) {
-                    amt = rnd(amt as f64 * 1.15);
-                }
-                let am = &mut self.mons[a];
-                let before = am.shield;
-                am.shield = am.maxhp.min(am.shield + amt);
-                am.c_tank += 100.0 * (am.shield - before) as f64 / am.maxhp as f64;
+                // v0.829: an ON SHIELDED gain like any other (COUNTER STANCE, OVERGUARD, STEEL SKIN)
+                self.give_shield(a, rnd(dealt as f64 * mv.drain_shield).max(1), Some(a));
             }
         }
         // ON ATTACK (per hit)
@@ -1208,8 +1210,8 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     }
                     p::WONDER_CHIRP => {
                         for &al in &team {
-                            let b = self.rng.below(N_BUFFS);
-                            self.apply_buff(al, b, 2, Some(m), false);
+                            let b = self.rng.below(BURROW); // v0.829: any buff but BURROW (the last one)
+                            self.apply_buff(al, b, 1, Some(m), false);
                         }
                     }
                     p::GUARD => self.apply_buff(m, DEFUP, 3, Some(m), false),
@@ -1227,8 +1229,11 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
             }
             match spec.item {
                 it::NOCONUT => {
-                    let amt = rnd(self.mons[m].maxhp as f64 * 0.15);
-                    self.give_shield(m, amt, Some(m));
+                    // v0.829: 50% chance, like the other fruits
+                    if self.rng.random() < 0.5 {
+                        let amt = rnd(self.mons[m].maxhp as f64 * 0.15);
+                        self.give_shield(m, amt, Some(m));
+                    }
                 }
                 it::IRON_BARK => {
                     let amt = rnd(self.mons[m].maxhp as f64 * 0.10);
@@ -1324,20 +1329,20 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
             let hpfrac = self.mons[m].hpf();
             match q {
                 p::SHORT_REST => {
-                    if hpfrac < 0.75 {
+                    if hpfrac <= 0.75 {
                         let amt = rnd(self.mons[m].maxhp as f64 * 0.10);
                         self.heal(m, amt, Some(m), false);
                     }
                 }
                 p::LONG_REST => {
-                    if hpfrac < 0.5 && !self.mons[m].once.has(q) {
+                    if hpfrac <= 0.5 && !self.mons[m].once.has(q) {
                         self.mons[m].once.add(q);
                         let amt = self.mons[m].maxhp;
                         self.heal(m, amt, Some(m), false);
                     }
                 }
                 p::APOCALYPSE => {
-                    if hpfrac < 0.25 {
+                    if hpfrac <= 0.25 {
                         for c in self.mons[m].cds.iter_mut() {
                             *c = 0;
                         }
@@ -1352,7 +1357,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     }
                 }
                 p::LAST_STAND => {
-                    if hpfrac < 0.5 && !self.mons[m].once.has(q) {
+                    if hpfrac <= 0.5 && !self.mons[m].once.has(q) {
                         self.mons[m].once.add(q);
                         self.apply_buff(m, INVINCIBLE, 2, Some(m), false);
                     }
@@ -1388,7 +1393,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     }
                 }
                 p::RAINBOW_AURA => {
-                    if hpfrac < 0.75 {
+                    if hpfrac <= 0.75 {
                         self.apply_buff(m, REGEN, 3, Some(m), false);
                     }
                 }
@@ -1406,7 +1411,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     if !foes.is_empty() {
                         let f = foes[self.rng.below(foes.len())];
                         let d = self.rng.below(N_DEBUFFS);
-                        self.apply_debuff(f, d, 2, Some(m));
+                        self.apply_debuff(f, d, 1, Some(m));
                     }
                 }
                 p::SHADOW_GIFT => {
@@ -1415,7 +1420,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     }
                 }
                 p::DRAGOON_SOUL => {
-                    if hpfrac < 0.5 && !self.mons[m].once.has(q) {
+                    if hpfrac <= 0.5 && !self.mons[m].once.has(q) {
                         self.mons[m].once.add(q);
                         self.mons[m].debuffs = [0; N_DEBUFFS];
                         let amt = self.mons[m].maxhp;
@@ -1785,12 +1790,12 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
             if tm.buffs[HASTE] > 0 {
                 return 0.0;
             }
-            v = if tm.debuffs[SLOW] > 0 { v / 0.75 } else { v * 1.25 };
+            v = if tm.debuffs[SLOW] > 0 { v / BRK_MULT } else { v * UP_MULT };
         } else {
             if tm.debuffs[SLOW] > 0 {
                 return 0.0;
             }
-            v = if tm.buffs[HASTE] > 0 { v / 1.25 } else { v * 0.75 };
+            v = if tm.buffs[HASTE] > 0 { v / UP_MULT } else { v * BRK_MULT };
         }
         let n = SPEED_HORIZON;
         // speed (same numbers): the board's meters / speeds are read once for both forecasts
@@ -2401,7 +2406,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                 }
                 if pb > 0.0 {
                     let de = self.ai_eff(t, if mv.phys { DEF } else { RES });
-                    let f = (80.0 + de) / (80.0 + 0.75 * de);
+                    let f = (80.0 + de) / (80.0 + BRK_MULT * de);
                     let avg: f64 = (1..=n).map(|j| 1.0 - (1.0 - pb).powi(j as i32 - 1)).sum::<f64>() / n as f64;
                     d0 *= 1.0 + (f - 1.0) * avg;
                 }
@@ -2493,10 +2498,10 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         }
         let mut off = em.spec.est[mv.stat] as f64;
         if let Some(b) = stat_buff(mv.stat) {
-            if em.buffs[b] > 0 { off *= 1.25; }
+            if em.buffs[b] > 0 { off *= UP_MULT; }
         }
         if let Some(d) = stat_debuff(mv.stat) {
-            if em.debuffs[d] > 0 { off *= 0.75; }
+            if em.debuffs[d] > 0 { off *= BRK_MULT; }
         }
         let de = um.eff(if mv.phys { DEF } else { RES });
         let mut dmg = (off * self.hit_power(u, mv, power) as f64 * 0.015 + 2.0) * (80.0 / (80.0 + de)) * mv.mul;
@@ -3182,6 +3187,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     }
                 }
             }
+            self.kaiju_on = mv.kaiju && fixed.len() > 1;
             let mut slugged = false;
             let mut hit_list: Vec<usize> = Vec::new();
             for _ in 0..trig {
@@ -3225,6 +3231,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     break;
                 }
             }
+            self.kaiju_on = false;
             // FLAMBERGE: a FIREBORN holder's Random Enemy moves apply BURN 5 and RES BREAK 5, once per move per target hit
             if self.mons[a].xi == it::FLAMBERGE && target == Tgt::RE {
                 for &t in &hit_list {
