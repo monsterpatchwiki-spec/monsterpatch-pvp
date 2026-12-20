@@ -961,7 +961,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     }
                 }
                 p::COPYCAT => {
-                    for b in 0..N_BUFFS {
+                    for b in 0..BURROW { // v0.830: every buff but BURROW (the last one)
                         if self.mons[a].buffs[b] > 0 {
                             let d = self.mons[a].buffs[b];
                             self.apply_buff(t, b, d, Some(t), false);
@@ -1096,7 +1096,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                 }
                 Eff::RndBuff { dur, .. } => {
                     let b = self.rng.below(BURROW); // any buff but BURROW, like the game's random buff
-                    self.apply_buff(t, b, dur, Some(a), false);
+                    self.apply_buff(t, b, dur, Some(a), true); // v0.830: HEXPROOF from it clears debuffs too
                 }
             }
         }
@@ -1220,10 +1220,6 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                         let amt = rnd(self.mons[m].maxhp as f64 * 0.10);
                         self.give_shield(m, amt, Some(m));
                     }
-                    p::EXOSKELETON => {
-                        let amt = rnd(spec.stats[DEF] as f64 * 0.25);
-                        self.give_shield(m, amt, Some(m));
-                    }
                     _ => {}
                 }
             }
@@ -1309,6 +1305,11 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     }
                 }
                 _ => {}
+            }
+            // v0.830: after the holder's other battle-start effects, so DEF UP / DEF BREAK count
+            if self.mons[m].has(p::EXOSKELETON) {
+                let amt = rnd(self.mons[m].eff(DEF) * 0.25).max(1);
+                self.give_shield(m, amt, Some(m));
             }
         }
         for m in 0..self.mons.len() {

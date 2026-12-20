@@ -453,6 +453,25 @@ fn broken_in_game_follow_the_text() {
     let mut x = board(e, foe(), 1);
     x.battle_start();
     assert_eq!(x.mons[0].shield, rnd(e.stats[DEF] as f64 * 0.25));
+    // v0.830: DEF UP from the holder's own GUARD counts, whatever the passive order
+    for pas in [["GUARD", "EXOSKELETON"], ["EXOSKELETON", "GUARD"]] {
+        let e = spec(FOE, &pas, &["BONK"]);
+        let mut x = board(e, foe(), 1);
+        x.battle_start();
+        assert_eq!(x.mons[0].shield, rnd(rnd(e.stats[DEF] as f64 * 1.5) as f64 * 0.25));
+    }
+    // v0.830: COPYCAT leaves BURROW behind
+    let x = hitting(foe(), spec(FOE, &["COPYCAT"], &["BONK"]), |x| { x.mons[0].buffs[BURROW] = 3; x.mons[0].buffs[DEFUP] = 3; }, Some(1));
+    assert_eq!((x.mons[1].buffs[DEFUP], x.mons[1].buffs[BURROW]), (3, 0));
+    // v0.830: HEXPROOF from GRAND AURA clears debuffs, the other buffs don't
+    let (mut hex, mut other) = (0, 0);
+    for seed in 1..200 {
+        let mut x = board(spec(FOE, &[], &["GRAND AURA"]), foe(), seed);
+        x.mons[0].debuffs[POISON] = 3;
+        assert!(x.resolve(0, 0, None));
+        if x.mons[0].buffs[HEXPROOF] > 0 { hex += 1; assert_eq!(x.mons[0].debuffs[POISON], 0); } else { other += 1; assert!(x.mons[0].debuffs[POISON] > 0); }
+    }
+    assert!(hex > 5 && other > 100, "{hex} {other}");
 }
 
 #[test]
