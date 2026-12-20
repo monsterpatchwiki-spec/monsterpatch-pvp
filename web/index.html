@@ -173,22 +173,23 @@
   <section class="tab hidden" id="tab-admin">
     <div class="panel wide">
       <h2>ADMIN</h2>
-      <div id="adLock" class="form">
+      <!-- names here must not start with "ad": ad blockers hide them -->
+      <div id="staffLock" class="form">
         <p>Type your password again to open the admin tools. They lock after 30 minutes without use.</p>
-        <input id="adPass" type="password" placeholder="Your password" autocomplete="current-password">
-        <button class="btn big" id="adUnlock">UNLOCK</button>
-        <p class="msg" id="adLockMsg"></p>
+        <input id="staffPass" type="password" placeholder="Your password" autocomplete="current-password">
+        <button class="btn big" id="staffUnlock">UNLOCK</button>
+        <p class="msg" id="staffLockMsg"></p>
       </div>
-      <div id="adMain" class="hidden">
-      <div class="row"><input id="adQ" placeholder="Search name or email"><button class="btn" id="adSearch">SEARCH</button></div>
-      <table class="board"><thead><tr><th>Player</th><th>Email</th><th>Restricted</th><th>Unrestricted</th><th>Status</th><th></th></tr></thead><tbody id="adUsers"></tbody></table>
-      <h3 id="adMatchTitle">Recent ranked matches</h3>
-      <table class="board"><thead><tr><th>#</th><th>When</th><th>Mode</th><th>Side 1</th><th>Side 2</th><th>Result</th><th>Rating</th><th></th></tr></thead><tbody id="adMatches"></tbody></table>
+      <div id="staffMain" class="hidden">
+      <div class="row"><input id="staffQ" placeholder="Search name or email"><button class="btn" id="staffSearch">SEARCH</button></div>
+      <table class="board"><thead><tr><th>Player</th><th>Email</th><th>Restricted</th><th>Unrestricted</th><th>Status</th><th></th></tr></thead><tbody id="staffUsers"></tbody></table>
+      <h3 id="staffMatchTitle">Recent ranked matches</h3>
+      <table class="board"><thead><tr><th>#</th><th>When</th><th>Mode</th><th>Side 1</th><th>Side 2</th><th>Result</th><th>Rating</th><th></th></tr></thead><tbody id="staffMatches"></tbody></table>
       <h3>Teams used (every battle: ranked, friendly and vs AI)</h3>
-      <div class="row"><button class="btn" id="adCsv">DOWNLOAD SPREADSHEET (CSV)</button><button class="btn" id="adJson">DOWNLOAD JSON</button><span id="adTeamInfo" class="note"></span></div>
-      <table class="board"><thead><tr><th>When</th><th>Type</th><th>Side 1</th><th>Side 2</th><th>Result</th></tr></thead><tbody id="adTeams"></tbody></table>
+      <div class="row"><button class="btn" id="staffCsv">DOWNLOAD SPREADSHEET (CSV)</button><button class="btn" id="staffJson">DOWNLOAD JSON</button><span id="staffTeamInfo" class="note"></span></div>
+      <table class="board"><thead><tr><th>When</th><th>Type</th><th>Side 1</th><th>Side 2</th><th>Result</th></tr></thead><tbody id="staffTeams"></tbody></table>
       <h3>Admin log</h3>
-      <div id="adLog" class="note"></div>
+      <div id="staffLog" class="note"></div>
       </div>
     </div>
   </section>

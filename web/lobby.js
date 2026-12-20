@@ -373,38 +373,38 @@ function renderBoard() {
 
 // ------------------------------------------------------------------ admin
 const when = t => new Date(t * 1000).toLocaleString();
-function adminLocked(on) { $('adLock').classList.toggle('hidden', !on); $('adMain').classList.toggle('hidden', on); if (on) for (const x of ['adUsers', 'adMatches', 'adTeams', 'adLog']) $(x).innerHTML = ''; }
-$('adUnlock').onclick = async () => {
-  const password = $('adPass').value;
-  $('adPass').value = '';
-  $('adLockMsg').textContent = '';
-  try { await api('/api/admin/unlock', { password }); adminSearch(); } catch (e) { $('adLockMsg').textContent = e.message; }
+function adminLocked(on) { $('staffLock').classList.toggle('hidden', !on); $('staffMain').classList.toggle('hidden', on); if (on) for (const x of ['staffUsers', 'staffMatches', 'staffTeams', 'staffLog']) $(x).innerHTML = ''; }
+$('staffUnlock').onclick = async () => {
+  const password = $('staffPass').value;
+  $('staffPass').value = '';
+  $('staffLockMsg').textContent = '';
+  try { await api('/api/admin/unlock', { password }); adminSearch(); } catch (e) { $('staffLockMsg').textContent = e.message; }
 };
-$('adPass').onkeydown = e => { if (e.key === 'Enter') $('adUnlock').click(); };
+$('staffPass').onkeydown = e => { if (e.key === 'Enter') $('staffUnlock').click(); };
 async function adminSearch() {
   try {
-    const r = await api(`/api/admin/users?q=${encodeURIComponent($('adQ').value.trim())}`);
+    const r = await api(`/api/admin/users?q=${encodeURIComponent($('staffQ').value.trim())}`);
     adminLocked(false);
-    $('adUsers').innerHTML = r.users.map(u => `<tr class="${u.banned ? 'banned' : ''}"><td>${esc(u.name)}</td><td>${esc(u.email)}</td>${u.rank.map(r => `<td style="white-space:nowrap">${r.rating} (${wld(r)})</td>`).join('')}
+    $('staffUsers').innerHTML = r.users.map(u => `<tr class="${u.banned ? 'banned' : ''}"><td>${esc(u.name)}</td><td>${esc(u.email)}</td>${u.rank.map(r => `<td style="white-space:nowrap">${r.rating} (${wld(r)})</td>`).join('')}
       <td>${u.banned ? 'BANNED' + (u.reason ? ': ' + esc(u.reason) : '') : 'ok'}</td>
-      <td class="acts"><button class="btn small" data-ad="matches" data-u="${esc(u.name)}">MATCHES</button>
-      ${u.banned ? `<button class="btn small" data-ad="unban" data-u="${esc(u.name)}">UNBAN</button>` : `<button class="btn small danger" data-ad="ban" data-u="${esc(u.name)}">BAN</button>`}
-      <button class="btn small" data-ad="reset_rating" data-u="${esc(u.name)}">RESET RATING</button>
-      <button class="btn small" data-ad="set_rating" data-u="${esc(u.name)}">SET RATING</button>
-      <button class="btn small" data-ad="void_all" data-u="${esc(u.name)}">VOID ALL GAMES</button>
-      <button class="btn small danger" data-ad="delete" data-u="${esc(u.name)}">DELETE</button></td></tr>`).join('') || '<tr><td colspan="6" class="note">No players found.</td></tr>';
+      <td class="acts"><button class="btn small" data-staff="matches" data-u="${esc(u.name)}">MATCHES</button>
+      ${u.banned ? `<button class="btn small" data-staff="unban" data-u="${esc(u.name)}">UNBAN</button>` : `<button class="btn small danger" data-staff="ban" data-u="${esc(u.name)}">BAN</button>`}
+      <button class="btn small" data-staff="reset_rating" data-u="${esc(u.name)}">RESET RATING</button>
+      <button class="btn small" data-staff="set_rating" data-u="${esc(u.name)}">SET RATING</button>
+      <button class="btn small" data-staff="void_all" data-u="${esc(u.name)}">VOID ALL GAMES</button>
+      <button class="btn small danger" data-staff="delete" data-u="${esc(u.name)}">DELETE</button></td></tr>`).join('') || '<tr><td colspan="6" class="note">No players found.</td></tr>';
     adminMatches('');
-    adminTeams().catch(e => { $('adTeams').innerHTML = `<tr><td colspan="5" class="note">${esc(e.message)}</td></tr>`; });
+    adminTeams().catch(e => { $('staffTeams').innerHTML = `<tr><td colspan="5" class="note">${esc(e.message)}</td></tr>`; });
     const l = await api('/api/admin/log');
-    $('adLog').innerHTML = l.log.map(x => `<div>${when(x.at)} · ${esc(x.admin)} · ${esc(x.action)} · ${esc(x.detail)}</div>`).join('') || 'Nothing yet.';
+    $('staffLog').innerHTML = l.log.map(x => `<div>${when(x.at)} · ${esc(x.admin)} · ${esc(x.action)} · ${esc(x.detail)}</div>`).join('') || 'Nothing yet.';
   } catch (e) { if (e.message === 'admin locked') adminLocked(true); else lobbyMsg(e.message); }
 }
 async function adminMatches(user) {
   const r = await api(`/api/admin/matches?user=${encodeURIComponent(user)}`);
-  $('adMatchTitle').textContent = user ? `Ranked matches of ${user}` : 'Recent ranked matches';
-  $('adMatches').innerHTML = r.matches.map(m => `<tr class="${m.voided ? 'banned' : ''}"><td>${m.id}</td><td>${when(m.at)}</td><td>${MODES[m.mode].name.toLowerCase()}</td><td>${esc(m.p0)}</td><td>${esc(m.p1)}</td>
+  $('staffMatchTitle').textContent = user ? `Ranked matches of ${user}` : 'Recent ranked matches';
+  $('staffMatches').innerHTML = r.matches.map(m => `<tr class="${m.voided ? 'banned' : ''}"><td>${m.id}</td><td>${when(m.at)}</td><td>${MODES[m.mode].name.toLowerCase()}</td><td>${esc(m.p0)}</td><td>${esc(m.p1)}</td>
     <td>${m.winner === -1 ? 'draw' : esc(m.winner === 0 ? m.p0 : m.p1) + ' won'} (${esc(m.how)})</td><td>${m.d0 > 0 ? '+' : ''}${m.d0} / ${m.d1 > 0 ? '+' : ''}${m.d1}</td>
-    <td>${m.voided ? 'voided' : `<button class="btn small" data-ad="void_match" data-m="${m.id}">VOID</button>`}</td></tr>`).join('') || '<tr><td colspan="8" class="note">No matches.</td></tr>';
+    <td>${m.voided ? 'voided' : `<button class="btn small" data-staff="void_match" data-m="${m.id}">VOID</button>`}</td></tr>`).join('') || '<tr><td colspan="8" class="note">No matches.</td></tr>';
 }
 const ST6 = ['HP', 'ATK', 'MAG', 'DEF', 'RES', 'SPD'];
 const battleResult = b => b.winner === -2 ? 'unfinished' : b.winner === -1 ? 'draw' : `side ${b.winner + 1} won (${b.how})`;
@@ -412,7 +412,7 @@ async function adminTeams() {
   const r = await api('/api/admin/battles?limit=25');
   const team = (who, t) => `<b>${esc(who)}</b>` + (t || []).map(m => `<details><summary>${esc(m.mon)}</summary>Slot ${m.slot} · ${esc(m.item || 'no item')} · ${esc(m.vibe || 'no vibe')}<br>
     Moves: ${esc(m.moves.join(', '))}<br>Passives: ${esc(m.passives.join(', ') || 'none')}<br>${ST6.map(s => `${s} ${m.stats[s].final} (${m.stats[s].grade}, +${m.stats[s].growth})`).join(' · ')}</details>`).join('');
-  $('adTeams').innerHTML = r.battles.map(b => `<tr><td>${when(b.at)}</td><td>${esc(b.kind)}</td><td>${team(b.p0, b.teams[0])}</td><td>${team(b.p1, b.teams[1])}</td><td>${esc(battleResult(b))}</td></tr>`).join('')
+  $('staffTeams').innerHTML = r.battles.map(b => `<tr><td>${when(b.at)}</td><td>${esc(b.kind)}</td><td>${team(b.p0, b.teams[0])}</td><td>${team(b.p1, b.teams[1])}</td><td>${esc(battleResult(b))}</td></tr>`).join('')
     || '<tr><td colspan="5" class="note">No battles recorded yet.</td></tr>';
 }
 async function allBattles() {
@@ -420,7 +420,7 @@ async function allBattles() {
   for (let before = '', page; ; before = page[page.length - 1].seq) {
     page = (await api(`/api/admin/battles?before=${before}`)).battles;
     all.push(...page);
-    $('adTeamInfo').textContent = `${all.length} battles...`;
+    $('staffTeamInfo').textContent = `${all.length} battles...`;
     if (page.length < 200) return all;
   }
 }
@@ -442,17 +442,17 @@ async function downloadTeams(ext, make, type) {
     a.download = `pvp_teams_${new Date().toISOString().slice(0, 10)}.${ext}`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    $('adTeamInfo').textContent = `${all.length} battles`;
-  } catch (e) { $('adTeamInfo').textContent = e.message; }
+    $('staffTeamInfo').textContent = `${all.length} battles`;
+  } catch (e) { $('staffTeamInfo').textContent = e.message; }
 }
-$('adCsv').onclick = () => downloadTeams('csv', battlesCsv, 'text/csv');
-$('adJson').onclick = () => downloadTeams('json', a => JSON.stringify(a, null, 1), 'application/json');
-$('adSearch').onclick = adminSearch;
-$('adQ').onkeydown = e => { if (e.key === 'Enter') adminSearch(); };
+$('staffCsv').onclick = () => downloadTeams('csv', battlesCsv, 'text/csv');
+$('staffJson').onclick = () => downloadTeams('json', a => JSON.stringify(a, null, 1), 'application/json');
+$('staffSearch').onclick = adminSearch;
+$('staffQ').onkeydown = e => { if (e.key === 'Enter') adminSearch(); };
 document.addEventListener('click', async ev => {
-  const b = ev.target.closest('[data-ad]');
+  const b = ev.target.closest('[data-staff]');
   if (!b) return;
-  const action = b.dataset.ad, user = b.dataset.u || '';
+  const action = b.dataset.staff, user = b.dataset.u || '';
   if (action === 'matches') return adminMatches(user).catch(e => lobbyMsg(e.message));
   const body = { action, user };
   if (action === 'reset_rating' || action === 'set_rating') {

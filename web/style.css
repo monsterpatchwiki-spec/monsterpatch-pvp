@@ -169,7 +169,7 @@ table.board td { border-bottom: 1px solid #c9bc98; padding: 5px 6px; vertical-al
 table.board tr.me td { background: #cfe3c5; font-weight: bold; }
 table.board tr.banned td { opacity: .55; text-decoration: line-through; }
 table.board td.acts { display: flex; flex-wrap: wrap; gap: 4px; }
-#adLog { max-height: 220px; overflow-y: auto; }
+#staffLog { max-height: 220px; overflow-y: auto; }
 
 /* team builder */
 .builder { display: grid; grid-template-columns: repeat(auto-fill, minmax(560px, 1fr)); gap: 12px; }
