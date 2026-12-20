@@ -420,8 +420,10 @@ fn state_view(b: &B, viewer: usize) -> Value {
 fn push_event(events: &mut Vec<[Value; 2]>, b: &mut B, info: Value) {
     // a multi-hit move: [hp, shield] of every mon after each hit (the foe's as % of max HP, like the state)
     let hits = b.hit_log.take();
+    // who acts next as of this event, so the page's turn order follows the turn it is showing
+    let order = b.pvp_order(if info["t"] == "turn" { info["actor"].as_u64().map(|m| m as usize) } else { None }, 8);
     let mk = |v: usize| {
-        let mut e = json!({"info": info, "state": state_view(b, v)});
+        let mut e = json!({"info": info, "state": state_view(b, v), "order": order});
         if let Some(h) = &hits {
             let pct = |x: i64, mx: i64| (x as f64 * 1000.0 / mx as f64).round() / 10.0;
             e["hits"] = json!(h.iter().map(|snap| snap.iter().enumerate().map(|(i, &(hp, sh))| {
@@ -476,7 +478,7 @@ fn start_battle(room: &mut Room) {
 fn need_view(room: &Room, side: usize) -> Value {
     let (Some(b), Some((m, avail))) = (room.battle.as_ref(), room.waiting.as_ref()) else { return Value::Null };
     if b.mons[*m].side != side {
-        return json!({"actor": m, "mine": false, "order": b.pvp_order(*m, 8)});
+        return json!({"actor": m, "mine": false, "order": b.pvp_order(Some(*m), 8)});
     }
     let mon = &b.mons[*m];
     let moves: Vec<Value> = mon.spec.moves.iter().enumerate().map(|(k, mv)| {
@@ -484,7 +486,7 @@ fn need_view(room: &Room, side: usize) -> Value {
         json!({"idx": k, "name": mv.name, "ok": ok, "cd": mon.cds[k],
                "target": tgt_name(b.pvp_target_kind(*m, k)), "targets": if ok { b.pvp_targets(*m, k) } else { vec![] }})
     }).collect();
-    json!({"actor": m, "mine": true, "moves": moves, "order": b.pvp_order(*m, 8)})
+    json!({"actor": m, "mine": true, "moves": moves, "order": b.pvp_order(Some(*m), 8)})
 }
 
 

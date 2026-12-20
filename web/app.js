@@ -15,6 +15,7 @@ let DEX = null;
 let team = JSON.parse(localStorage.getItem('mppvp_team') || 'null');
 let sess = null;          // {room, token, side}
 let state = null;         // latest rendered state
+let turnOrder = [];       // the turn being shown, then the predicted next ones
 let queue = [];           // events still to animate
 let busy = false;
 let need = null;          // move request from the server (latest)
@@ -396,8 +397,11 @@ async function runQueue() {
     played++;
     const info = ev.info, next = ev.state;
     const prev = state;
+    // "start" has no acting mon, "end" keeps the last order; after a move the order is redrawn with its result
+    const setOrder = () => { if (info.t !== 'end') turnOrder = [...(info.actor != null ? [info.actor] : []), ...ev.order].slice(0, 8); renderOrder(); };
     if (info.t === 'start') {
       renderState(next);
+      setOrder();
       logLine('Battle start!', 't');
       if (prev) showDiffs(prev, next);
       await banner('BATTLE START!', 900);
@@ -409,6 +413,7 @@ async function runQueue() {
       logLine(`Turn ${next.turn}: ${owner(actor)} ${esc(actor.name)}`, 't');
       const ch = showDiffs(prev, next);
       renderState(next);
+      setOrder();
       await wait(ch ? 550 : 150);
     } else if (info.t === 'skip') {
       setActive(info.actor);
@@ -416,6 +421,7 @@ async function runQueue() {
       logLine(`Turn ${next.turn}: ${owner(actor)} ${esc(actor.name)} ${why}`, 't');
       showDiffs(prev, next);
       renderState(next);
+      setOrder();
       await banner(`${actor.name} ${why}`, 750);
     } else if (info.t === 'move') {
       setActive(info.actor);
@@ -462,6 +468,7 @@ async function runQueue() {
         if (o.alive && o.pct === tg.pct && o.shieldPct === tg.shieldPct) { floatText(info.target, 'MISS', 'st'); logLine(`${owner(tg)} ${esc(tg.name)} avoided the attack!`); }
       }
       renderState(next);
+      setOrder();
       await wait(750);
     } else if (info.t === 'end') {
       showDiffs(prev, next);
@@ -481,9 +488,8 @@ async function runQueue() {
 
 function renderOrder() {
   const o = $('order');
-  if (!need || !need.order || !state) { o.innerHTML = need ? '' : '<span class="note">—</span>'; return; }
-  const list = [need.actor, ...need.order].slice(0, 8);
-  o.innerHTML = list.map((i, k) => { const m = state.mons[i]; return `<div class="${m.side === me() ? 'me' : 'foe'}"><span class="ok">${k === 0 ? '▶' : k + '.'}</span> <img src="${m.sprite}" alt=""> <span class="onm">${esc(m.name)}</span></div>`; }).join('');
+  if (!state || !turnOrder.length) { o.innerHTML = '<span class="note">—</span>'; return; }
+  o.innerHTML = turnOrder.map((i, k) => { const m = state.mons[i]; return `<div class="${m.side === me() ? 'me' : 'foe'}"><span class="ok">${k === 0 ? '▶' : k + '.'}</span> <img src="${m.sprite}" alt=""> <span class="onm">${esc(m.name)}</span></div>`; }).join('');
 }
 
 function renderActions() {

@@ -3684,9 +3684,13 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         self.advance_cds(m, if ok { Some(idx) } else { None });
     }
 
-    /// predicted order of the next n turns (shown to players)
-    pub fn pvp_order(&self, m: usize, n: usize) -> Vec<usize> {
-        self.upcoming_turns(m, n, None)
+    /// predicted order of the next n turns (shown to players). `m` = the mon whose turn it is now,
+    /// or None between turns (its turn meter is already spent)
+    pub fn pvp_order(&self, m: Option<usize>, n: usize) -> Vec<usize> {
+        if !self.mons.iter().any(|x| x.alive) {
+            return vec![];
+        }
+        self.upcoming_turns(m.unwrap_or(usize::MAX), n, None)
     }
 }
 
