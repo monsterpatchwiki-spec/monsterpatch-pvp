@@ -24,12 +24,13 @@ function loadTeams() {
   if (!TEAMS.length) TEAMS.push({ name: 'Team 1', squad: [] });
   ACTIVE = Math.min(+localStorage.getItem('mppvp_active') || 0, TEAMS.length - 1);
 }
-// Two kinds of ready-made team: randomTeam() (truly random, legal) and simTeam() (one of the top 100 4v4
-// teams from the no-spread-cut mini sim). EASY AI = random, HARD AI = sim, RANDOM TEAM = 50/50.
+// Two kinds of ready-made team: randomTeam() (truly random, legal) and simTeam() (one of the sim's top 100
+// 4v4 teams of that mode, see tools/export_ai_teams.py). Both follow the chosen mode: RESTRICTED has no
+// legendaries. vs AI: RANDOM TEAM = random, SIM TEAM = sim; the builder's RANDOM TEAM = 50/50.
 let AI_TEAMS = null;
 async function simTeam() {
-  if (!AI_TEAMS) AI_TEAMS = (await (await fetch('ai_teams.json')).json()).teams;
-  const t = AI_TEAMS[Math.floor(Math.random() * AI_TEAMS.length)];
+  if (!AI_TEAMS) AI_TEAMS = await (await fetch('ai_teams.json')).json();
+  const pool = AI_TEAMS[MODES[MODE].id], t = pool[Math.floor(Math.random() * pool.length)];
   return t.map(m => modelToSquad({ ...m, grades: {} })).filter(Boolean);
 }
 function saveTeams() {
@@ -179,7 +180,7 @@ let MODE = localStorage.getItem('mppvp_mode') === '1' ? 1 : 0, lastBoard = null;
 const wld = r => `${r.wins}-${r.losses}-${r.draws}`;
 function modeWarning() {
   const l = MODE === 0 && teamOut().map(s => (entryOf(s) || {}).mon).find(x => LEGENDS.includes(x));
-  $('modeWarn').textContent = l ? `${l} is a legendary, so this team can't play RESTRICTED.` : '';
+  document.querySelectorAll('.modewarn').forEach(x => { x.textContent = l ? `${l} is a legendary, so this team can't play RESTRICTED.` : ''; });
 }
 function renderMode() {
   document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', +b.dataset.mode === MODE));
@@ -332,7 +333,7 @@ function showAiPick() {
 for (const b of $('aiPick').children) b.onclick = () => { aiKind = b.dataset.ai; localStorage.setItem('mppvp_ai', aiKind); showAiPick(); };
 showAiPick();
 async function playAI(hard) {
-  try { enterRoom(await api('/api/create', { name: $('pname').value, team: teamOut(), vsai: true, ai: aiKind, aiTeam: hard ? await simTeam() : randomTeam() })); }
+  try { enterRoom(await api('/api/create', { name: $('pname').value, team: teamOut(), vsai: true, ai: aiKind, mode: MODES[MODE].id, aiTeam: hard ? await simTeam() : randomTeam() })); }
   catch (e) { lobbyMsg(e.message); }
 }
 $('btnEasy').onclick = () => playAI(false);

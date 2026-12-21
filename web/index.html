@@ -39,7 +39,7 @@
         <p id="rankedMe"></p>
         <div class="row"><button class="btn big" id="btnQueue">FIND MATCH</button><button class="btn hidden" id="btnUnqueue">CANCEL</button></div>
         <p id="queueInfo" class="note"></p>
-        <p id="modeWarn" class="msg"></p>
+        <p class="msg modewarn"></p>
         <p class="note">You're matched with someone near your rating; the range widens the longer you wait. Each move has a 45 second clock, and running out loses the battle.</p>
       </div>
     </div>
@@ -73,7 +73,8 @@
   <section class="tab hidden" id="tab-practice">
     <div class="panel">
       <h2>PRACTICE VS AI</h2>
-      <p class="note">Pick who you battle, then pick its team to start. Not rated.</p>
+      <p class="note">Pick the mode and who you battle, then pick its team to start. Not rated.</p>
+      <div class="aipick modepick"><button class="btn" data-mode="0"><b>RESTRICTED</b><span>No legendaries on either team.</span></button><button class="btn" data-mode="1"><b>UNRESTRICTED</b><span>Every MoN is allowed, legendaries too.</span></button></div>
       <div class="aipick" id="aiPick">
         <button class="btn" data-ai="princess"><b>PRINCESS AI</b><span>Plans ahead and works as a team. Harder.</span></button>
         <button class="btn" data-ai="game"><b>GAME AI</b><span>The one bosses use in Monsterpatch.</span></button>
@@ -82,6 +83,7 @@
         <button class="btn go" id="btnEasy"><b>RANDOM TEAM</b><span>Any MoNs with any legal build. Easier.</span></button>
         <button class="btn go hard" id="btnHard"><b>SIM TEAM</b><span>One of the sim's top 100 teams. Harder.</span></button>
       </div>
+      <p class="msg modewarn"></p>
     </div>
     <div class="panel"><h2>YOUR TEAM</h2><div class="teampick"></div><div class="teamview"></div></div>
   </section>

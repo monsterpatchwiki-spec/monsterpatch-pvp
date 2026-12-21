@@ -1271,6 +1271,12 @@ fn api_create(req: &Req) -> Resp {
     } else {
         None
     };
+    // practice in RESTRICTED: no legendaries on either team
+    if let Some(at) = ai_team.as_ref().filter(|_| req.s("mode") == "restricted") {
+        if let Some(l) = legendary_on(&team).or_else(|| legendary_on(at)) {
+            return err(&format!("{l} is a legendary, so this team can't play Restricted"));
+        }
+    }
     let (name, uid) = display_name(req, "Player 1");
     let mut lb = lobby();
     if lb.rooms.len() >= MAX_ROOMS {

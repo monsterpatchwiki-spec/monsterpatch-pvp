@@ -83,3 +83,7 @@ teams are kept in the database.
 - `web/fx/<MOVE>.png` — each move's battle-effect frames from the game, with `web/fx/fx.json`.
   Re-export after a game update: `python tools/export_fx.py web/fx` (needs UnityPy, Pillow and the
   schema.json / game_data_dump.py in `Downloads/folder 2`).
+
+## Practice vs AI teams
+RESTRICTED (no legendaries on either team) and UNRESTRICTED each have their own pool in `web/ai_teams.json`. Refresh it from a finished sim with
+`python tools/export_ai_teams.py <rust_sim folder> <run tag> "<note>"`; every build is checked against `data/game_data.json`.

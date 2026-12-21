@@ -117,7 +117,8 @@ function randomModel(e, slot) {
   return m;
 }
 function randomTeam() {
-  return [...DEX.entries].sort(() => Math.random() - .5).slice(0, 4).map((e, i) => modelToSquad(randomModel(e, DEFAULT_SLOTS[i])));
+  const pool = MODE === 0 ? DEX.entries.filter(e => !LEGENDS.includes(e.mon)) : [...DEX.entries];   // RESTRICTED: no legendaries
+  return pool.sort(() => Math.random() - .5).slice(0, 4).map((e, i) => modelToSquad(randomModel(e, DEFAULT_SLOTS[i])));
 }
 
 /// final stats, same formula as the engine (level 100, grade, growth +5% each, vibe +/-10%)
