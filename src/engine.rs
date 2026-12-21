@@ -1750,11 +1750,18 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                 }
                 Eff::RmBuff { n, .. } if enemy => {
                     let nb = tm.buffs.iter().filter(|&&x| x > 0).count() as f64;
-                    v += 5.0 * pymin(nb, exp_n * if n < 0 { nb } else { n as f64 });
+                    if nb > 0.0 {
+                        // each buff is worth what it is worth to them for the turns it has left; random ones go when not all
+                        let tot: f64 = (0..N_BUFFS).filter(|&b| tm.buffs[b] > 0).map(|b| self.held_buff_w(t, b)).sum();
+                        v += if n < 0 || n as f64 >= nb { ch * tot } else { tot / nb * pymin(nb, exp_n * n as f64) };
+                    }
                 }
                 Eff::RmDebuff { n, .. } if !enemy => {
                     let nd = tm.debuffs.iter().filter(|&&x| x > 0).count() as i64;
-                    v += ch * 8.0 * (if n < 0 { nd } else { nd.min(n) }) as f64;
+                    if nd > 0 {
+                        let tot = self.held_debuffs_w(t);
+                        v += ch * if n < 0 || n >= nd { tot } else { tot / nd as f64 * n as f64 };
+                    }
                 }
                 Eff::RmTok { n, .. } if enemy => {
                     v += ch * 3.0 * self.total_tokens(tm.side).min(if n < 0 { 50 } else { n }) as f64;
@@ -1773,13 +1780,67 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                         v += (3 * tt.min(TOKEN_CAP - tt)) as f64;
                     }
                 }
-                Eff::RndBuff { .. } => {
+                Eff::RndBuff { dur, .. } => {
                     if !skip_self {
-                        v += 5.0 * ch;
+                        // one of the 9 buffs at random (not BURROW); HEXPROOF also clears its debuffs (v0.830)
+                        let mut w = 0.0;
+                        for b in 0..BURROW {
+                            if tm.buffs[b] <= 0 {
+                                w += self.buff_w(t, b, Some(a)) * dur.min(3) as f64 * 0.6;
+                            }
+                        }
+                        w += self.held_debuffs_w(t);
+                        v += ch * w / BURROW as f64;
                     }
                 }
                 _ => {}
             }
+        }
+        v
+    }
+
+    /// what a buff a mon already has is worth for the turns it has left (scored like gaining it)
+    fn held_buff_w(&self, t: usize, b: usize) -> f64 {
+        let tm = &self.mons[t];
+        let w = match b {
+            HEXPROOF => self.hexproof_value(t, false),
+            EVADE => 8.0,
+            REGEN if tm.hp as f64 >= tm.maxhp as f64 * 0.9 => 3.0,
+            ATKUP if !tm.spec.moves.iter().any(|m| m.phys && m.damaging) => 1.0,
+            MAGUP if !tm.spec.moves.iter().any(|m| !m.phys && m.damaging) => 1.0,
+            _ => buff_value(b),
+        };
+        w * tm.buffs[b].min(3) as f64 * 0.6
+    }
+
+    /// what clearing all of a mon's debuffs is worth: the damage POISON / BURN would still do, the rest scored
+    /// like putting them on (a BREAK only counts when it matters, NOHEAL only on a healer)
+    fn held_debuffs_w(&self, t: usize) -> f64 {
+        let tm = &self.mons[t];
+        let mut v = 0.0;
+        for d in 0..N_DEBUFFS {
+            let left = tm.debuffs[d];
+            if left <= 0 {
+                continue;
+            }
+            if is_dot(d) {
+                let mut ticks = 1;
+                for &f in &self.sides[1 - tm.side] {
+                    if self.mons[f].alive {
+                        ticks += self.mons[f].dot_n_known(d);
+                    }
+                }
+                let hp = 100.0 * (tm.hp + tm.shield) as f64 / tm.maxhp as f64;
+                v += hp.min(10.0 * ticks as f64 * left.min(3) as f64) * 0.8;
+                continue;
+            }
+            let w = match d {
+                ATKBRK if !tm.spec.moves.iter().any(|m| m.phys && m.damaging) => 1.0,
+                MAGBRK if !tm.spec.moves.iter().any(|m| !m.phys && m.damaging) => 1.0,
+                NOHEAL if !tm.spec.moves.iter().any(|m| m.cat == 1) => 0.0,
+                _ => debuff_value(d),
+            };
+            v += w * left.min(3) as f64 * 0.5;
         }
         v
     }
