@@ -227,7 +227,8 @@ pub struct Battle<'a, 'g, R: Rng> {
     swap_bonus: Vec<f64>,
     /// PvP only: (hp, shield, buffs, debuffs) of every mon after each hit of a multi-hit damage move
     /// (for the client's hit-by-hit animation, so e.g. a BOMB that strips INVINCIBLE shows at that hit)
-    pub hit_log: Option<Vec<Vec<HitSnap>>>,
+    /// each entry: (the mon that hit was aimed at, every mon after it)
+    pub hit_log: Option<Vec<(usize, Vec<HitSnap>)>>,
 }
 
 impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
@@ -3339,7 +3340,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     }
                     // PvP: snapshot after every single hit on every target, so the client plays them one by one
                     if let Some(log) = self.hit_log.as_mut() {
-                        log.push(self.mons.iter().map(|m| (m.hp, m.shield, m.buffs, m.debuffs)).collect());
+                        log.push((t, self.mons.iter().map(|m| (m.hp, m.shield, m.buffs, m.debuffs)).collect()));
                     }
                 }
                 if !self.any_living(1 - aside) {

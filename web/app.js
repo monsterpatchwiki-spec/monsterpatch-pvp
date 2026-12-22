@@ -444,18 +444,36 @@ async function runQueue() {
       const changed = (a, b) => b.mons.filter((m, k) => { const o = a && a.mons[k]; return o && (o.pct !== m.pct || o.shieldPct !== m.shieldPct || o.slot !== m.slot
         || m.buffs.length !== o.buffs.length || m.debuffs.length !== o.debuffs.length || m.buffs.some(x => !o.buffs.some(y => y[0] === x[0])) || m.debuffs.some(x => !o.debuffs.some(y => y[0] === x[0]))); }).map(m => m.i);
       // a damage move's effect plays on what it hit, never on the attacker itself
-      const fxTargets = list => { const l = dmgMove ? list.filter(i => i !== info.actor) : list;
+      // a heal / shield move plays on every ally it targets, even ones it had nothing to do for (full HP)
+      const aimed = () => {
+        if (!mv || dmgMove) return [];
+        const allies = next.mons.filter(m => m.side === actor.side && m.alive);
+        if (mv.target === 'All Allies') return allies.map(m => m.i);
+        if (mv.target === 'Front Allies') return allies.filter(m => m.slot === 2 || m.slot === 4).map(m => m.i);
+        if (mv.target === 'Self') return [info.actor];
+        if (mv.target === 'Single Ally' && tg) return [tg.i];
+        return [];
+      };
+      const fxTargets = list => { const l = dmgMove ? list.filter(i => i !== info.actor) : [...new Set([...aimed(), ...list])];
         return l.length ? l : (tg && tg.i !== info.actor ? [tg.i] : (mv && mv.target === 'Self' ? [info.actor] : [])); };
       let from = prev;
       if (ev.hits && prev && !fast()) {
         // multi-hit move: play each hit on its own (HP, shield and statuses after each hit; the rest comes with the final state)
-        for (const snap of ev.hits) {
+        for (const [h, snap] of ev.hits.entries()) {
           const mid = { ...prev, mons: prev.mons.map((m, k) => {
             const [hp, sh, bu, de] = snap[k], mx = m.maxhp || 100;
             const st = bu ? { buffs: bu, debuffs: de } : {};
             return { ...m, ...st, hp, shield: sh, pct: Math.round(hp * 1000 / mx) / 10, shieldPct: Math.round(sh * 1000 / mx) / 10 };
           }) };
           const hitNow = changed(from, mid).filter(i => !dmgMove || i !== info.actor);
+          // the mon this hit was aimed at, if the hit did nothing to it: it missed, or was blocked
+          const at = ev.hitTargets ? ev.hitTargets[h] : null, am = at != null ? from.mons[at] : null;
+          if (am && am.alive && !hitNow.includes(at)) {
+            const blk = am.buffs.some(b => b[0] === 'INVINCIBLE' || b[0] === 'BURROW');
+            floatText(at, blk ? 'BLOCKED' : 'MISS', 'st');
+            logLine(`${owner(am)} ${esc(am.name)} ${blk ? 'blocked' : 'avoided'} a hit.`);
+            if (!hitNow.length) await wait(600);
+          }
           if (hitNow.length) {
             hitNow.forEach((i, k) => playFx(info.move, i, k * 60));
             await wait(FX_MS * 3);
@@ -472,9 +490,12 @@ async function runQueue() {
       }
       showDiffs(from, next, info.actor);
       // a damage move that changed nothing on its picked target: it missed or was blocked (EVADE, INVINCIBLE, ...)
-      if (tg && dmgMove && prev) {
+      if (tg && dmgMove && prev && !(ev.hits && ev.hitTargets && !fast())) {
         const o = prev.mons[info.target];
-        if (o.alive && o.pct === tg.pct && o.shieldPct === tg.shieldPct) { floatText(info.target, 'MISS', 'st'); logLine(`${owner(tg)} ${esc(tg.name)} avoided the attack!`); }
+        if (o.alive && o.pct === tg.pct && o.shieldPct === tg.shieldPct) {
+          const blk = o.buffs.some(b => b[0] === 'INVINCIBLE' || b[0] === 'BURROW');
+          floatText(info.target, blk ? 'BLOCKED' : 'MISS', 'st'); logLine(`${owner(tg)} ${esc(tg.name)} ${blk ? 'blocked' : 'avoided'} the attack!`);
+        }
       }
       renderState(next);
       setOrder();

@@ -426,7 +426,9 @@ fn push_event(events: &mut Vec<[Value; 2]>, b: &mut B, info: Value) {
         let mut e = json!({"info": info, "state": state_view(b, v), "order": order});
         if let Some(h) = &hits {
             let pct = |x: i64, mx: i64| (x as f64 * 1000.0 / mx as f64).round() / 10.0;
-            e["hits"] = json!(h.iter().map(|snap| snap.iter().enumerate().map(|(i, &(hp, sh, bu, de))| {
+            // which mon each hit was aimed at, so the page can show MISS / BLOCKED on a hit that did nothing
+            e["hitTargets"] = json!(h.iter().map(|x| x.0).collect::<Vec<_>>());
+            e["hits"] = json!(h.iter().map(|(_, snap)| snap.iter().enumerate().map(|(i, &(hp, sh, bu, de))| {
                 let m = &b.mons[i];
                 let bu: Vec<Value> = (0..N_BUFFS).filter(|&k| bu[k] != 0).map(|k| json!([BUFFS[k], bu[k]])).collect();
                 let de: Vec<Value> = (0..N_DEBUFFS).filter(|&k| de[k] != 0).map(|k| json!([DEBUFFS[k], de[k]])).collect();
