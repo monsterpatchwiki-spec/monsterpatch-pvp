@@ -273,6 +273,8 @@ pub struct Spec {
     pub dval: Vec<f64>,
     /// a frail mon's front-row build (user 2026-12-14): random search teams stand it in front
     pub front_pref: bool,
+    /// PvP: the player's nickname for this MoN ("" = none), shown in battle instead of the species
+    pub nick: String,
 }
 
 pub struct Game {
@@ -838,7 +840,7 @@ impl Game {
         let modp = b.moves.iter().map(|m| self.move_mod_passives(m, &passives)).collect();
         let dval = moves.iter().map(Self::move_debuff_value).collect();
         let mut s = Spec { key: key.to_string(), stats, maxhp, houses: e.houses.clone(), moves, passives: pids, pset, item,
-                           bulk: 0.0, threat: 0.0, est, prior, modp, dval, front_pref: false };
+                           bulk: 0.0, threat: 0.0, est, prior, modp, dval, front_pref: false, nick: String::new() };
         s.bulk = bulk_score(&s, &passives, item_s);
         s.threat = threat_score(&s);
         s
@@ -923,7 +925,7 @@ impl Game {
         let modp = moves.iter().map(|m| self.move_mod_passives(m, &passives)).collect();
         let dval = mvs.iter().map(Self::move_debuff_value).collect();
         let mut s = Spec { key: key.to_string(), stats, maxhp, houses: e.houses.clone(), moves: mvs, passives: pids, pset, item: it_id,
-                           bulk: 0.0, threat: 0.0, est, prior, modp, dval, front_pref: false };
+                           bulk: 0.0, threat: 0.0, est, prior, modp, dval, front_pref: false, nick: String::new() };
         s.bulk = bulk_score(&s, &passives, item_s);
         s.threat = threat_score(&s);
         s

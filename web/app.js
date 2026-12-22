@@ -293,7 +293,7 @@ function renderMon(m) {
   else hud.querySelector('.hptext').textContent = (mine ? `${m.hp}/${m.maxhp}` : `${m.pct}%`) + (m.shieldPct > 0 ? (mine ? ` +${m.shield}` : ` +${m.shieldPct}%`) : '');
   hud.querySelector('.meter div').style.transform = `scaleX(${Math.min(100, m.meter) / 100})`;
   hud.querySelector('.status').innerHTML = m.buffs.map(([n, d]) => statusIcon(n, d, true)).join('') + m.debuffs.map(([n, d]) => statusIcon(n, d, false)).join('');
-  const tip = [`<b>${esc(m.key)}</b> (${SLOT_NAME[m.slot]})`, m.houses.join(' / ')];
+  const tip = [(m.name !== m.species ? `<b>${esc(m.name)}</b> (${esc(m.key)})` : `<b>${esc(m.key)}</b>`) + ` (${SLOT_NAME[m.slot]})`, m.houses.join(' / ')];
   tip.push(`HP: ${mine ? `${m.hp}/${m.maxhp}` : `${m.pct}%`}${m.shieldPct > 0 ? ` · Shield: ${mine ? m.shield : `${m.shieldPct}%`}` : ''}`);
   if (m.stats) tip.push(STATS.map((s, k) => `${s} ${m.stats[k]}`).join(' · '));
   if (m.moves.length) tip.push('Moves: ' + m.moves.map(x => esc(x.name) + (x.cd > 0 ? ` (cd ${x.cd})` : '')).join(', '));

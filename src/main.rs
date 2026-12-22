@@ -305,7 +305,10 @@ fn parse_team(v: &Value) -> Result<Vec<(Spec, u8)>, String> {
             return Err(format!("{key}: those growth points don't fit its stat rows ({} rows, one stat each)", stat_rows.len()));
         }
         used_slots.push(slot);
-        out.push((g.compile_custom(&key, &passives, &growth, &grades, &vibe, &moves, &item), slot));
+        let mut spec = g.compile_custom(&key, &passives, &growth, &grades, &vibe, &moves, &item);
+        // the nickname, as the builder allows it: up to 20 characters, no control characters
+        spec.nick = s["nickname"].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(20).collect::<String>().trim().to_string();
+        out.push((spec, slot));
     }
     if out.is_empty() {
         return Err("the team is empty".into());
@@ -394,7 +397,8 @@ fn mon_view(b: &B, i: usize, viewer: usize) -> Value {
     };
     let item = if m.spec.item != names::it::NONE && (own || m.k_item) { Some(g.inames[m.spec.item as usize].as_str()) } else { None };
     json!({
-        "i": i, "side": m.side, "slot": m.slot, "key": m.spec.key, "name": e.mon,
+        "i": i, "side": m.side, "slot": m.slot, "key": m.spec.key,
+        "name": if m.spec.nick.is_empty() { e.mon.as_str() } else { m.spec.nick.as_str() }, "species": e.mon,
         "sprite": format!("assets/{}_{}.png", dex_no(e.id), if e.sparkly { "s" } else { "n" }),
         "houses": m.spec.houses.iter().map(|&h| g.houses[h].as_str()).collect::<Vec<_>>(),
         "alive": m.alive,
