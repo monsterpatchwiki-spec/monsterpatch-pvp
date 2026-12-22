@@ -432,12 +432,15 @@ fn push_event(events: &mut Vec<[Value; 2]>, b: &mut B, info: Value) {
             let pct = |x: i64, mx: i64| (x as f64 * 1000.0 / mx as f64).round() / 10.0;
             // which mon each hit was aimed at, so the page can show MISS / BLOCKED on a hit that did nothing
             e["hitTargets"] = json!(h.iter().map(|x| x.0).collect::<Vec<_>>());
-            e["hits"] = json!(h.iter().map(|(_, snap)| snap.iter().enumerate().map(|(i, &(hp, sh, bu, de))| {
+            let view = |snap: &Vec<engine::HitSnap>| snap.iter().enumerate().map(|(i, &(hp, sh, bu, de))| {
                 let m = &b.mons[i];
                 let bu: Vec<Value> = (0..N_BUFFS).filter(|&k| bu[k] != 0).map(|k| json!([BUFFS[k], bu[k]])).collect();
                 let de: Vec<Value> = (0..N_DEBUFFS).filter(|&k| de[k] != 0).map(|k| json!([DEBUFFS[k], de[k]])).collect();
                 if m.side == v { json!([hp, sh, bu, de]) } else { json!([pct(hp, m.maxhp), pct(sh, m.maxhp), bu, de]) }
-            }).collect::<Vec<_>>()).collect::<Vec<_>>());
+            }).collect::<Vec<_>>();
+            e["hits"] = json!(h.iter().map(|(_, snap, _)| view(snap)).collect::<Vec<_>>());
+            // the board right after each hit's damage, before what reacted to it (null = nothing reacted)
+            e["hitMids"] = json!(h.iter().map(|(_, _, mid)| mid.as_ref().map(view)).collect::<Vec<_>>());
         }
         e
     };

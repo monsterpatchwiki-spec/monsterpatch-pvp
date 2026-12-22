@@ -459,13 +459,17 @@ async function runQueue() {
       let from = prev;
       if (ev.hits && prev && !fast()) {
         // multi-hit move: play each hit on its own (HP, shield and statuses after each hit; the rest comes with the final state)
+        const board = snap => ({ ...prev, mons: prev.mons.map((m, k) => {
+          const [hp, sh, bu, de] = snap[k], mx = m.maxhp || 100;
+          const st = bu ? { buffs: bu, debuffs: de } : {};
+          return { ...m, ...st, hp, shield: sh, pct: Math.round(hp * 1000 / mx) / 10, shieldPct: Math.round(sh * 1000 / mx) / 10 };
+        }) });
         for (const [h, snap] of ev.hits.entries()) {
-          const mid = { ...prev, mons: prev.mons.map((m, k) => {
-            const [hp, sh, bu, de] = snap[k], mx = m.maxhp || 100;
-            const st = bu ? { buffs: bu, debuffs: de } : {};
-            return { ...m, ...st, hp, shield: sh, pct: Math.round(hp * 1000 / mx) / 10, shieldPct: Math.round(sh * 1000 / mx) / 10 };
-          }) };
-          const hitNow = changed(from, mid).filter(i => !dmgMove || i !== info.actor);
+          const mid = board(snap);
+          // the board right after this hit's damage, before PEBBLES / STALWART etc. reacted (if anything did)
+          const dmgAt = ev.hitMids && ev.hitMids[h] ? board(ev.hitMids[h]) : null;
+          // (a hit whose shield damage was exactly refilled still counts as a hit, not a MISS)
+          const hitNow = [...new Set([...(dmgAt ? changed(from, dmgAt) : []), ...changed(from, mid)])].filter(i => !dmgMove || i !== info.actor);
           // the mon this hit was aimed at, if the hit did nothing to it: it missed, or was blocked
           const at = ev.hitTargets ? ev.hitTargets[h] : null, am = at != null ? from.mons[at] : null;
           if (am && am.alive && !hitNow.includes(at)) {
@@ -477,6 +481,12 @@ async function runQueue() {
           if (hitNow.length) {
             hitNow.forEach((i, k) => playFx(info.move, i, k * 60));
             await wait(FX_MS * 3);
+            if (dmgAt) {
+              showDiffs(from, dmgAt, info.actor);
+              renderState(dmgAt);
+              from = dmgAt;
+              await wait(420);
+            }
             showDiffs(from, mid, info.actor);
             renderState(mid);
             from = mid;

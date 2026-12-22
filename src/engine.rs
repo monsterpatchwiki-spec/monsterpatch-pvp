@@ -228,7 +228,10 @@ pub struct Battle<'a, 'g, R: Rng> {
     /// PvP only: (hp, shield, buffs, debuffs) of every mon after each hit of a multi-hit damage move
     /// (for the client's hit-by-hit animation, so e.g. a BOMB that strips INVINCIBLE shows at that hit)
     /// each entry: (the mon that hit was aimed at, every mon after it)
-    pub hit_log: Option<Vec<(usize, Vec<HitSnap>)>>,
+    /// PvP: per hit, the mon it was aimed at, every mon after the hit, and every mon right after its damage
+    /// landed (before PEBBLES / STALWART etc. reacted), when that differs, so shield lost and shield gained show apart
+    pub hit_log: Option<Vec<(usize, Vec<HitSnap>, Option<Vec<HitSnap>>)>>,
+    hit_mid: Option<Vec<HitSnap>>,
 }
 
 impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
@@ -250,7 +253,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         let n = mons.len();
         Battle { g, rng, mons, sides, tokens: [[0; 4]; 2], turn_count: 0, winner: -2, order: Vec::new(), log: None,
                  dang: vec![f64::NAN; n], hard: vec![0.0; n], dang_on: false, look_used: 0, kaiju_on: false, kill_seen: std::cell::Cell::new(false),
-                 kill_pri: std::cell::Cell::new((-1.0, -1.0)), now_kill: None, swap_bonus: vec![0.0; n], hit_log: None }
+                 kill_pri: std::cell::Cell::new((-1.0, -1.0)), now_kill: None, swap_bonus: vec![0.0; n], hit_log: None, hit_mid: None }
     }
 
     // ------------------------------------------------------------- helpers
@@ -938,6 +941,9 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         let dealt = dmg.min(sash).min(DMG_CAP);
         let absorbed = self.raw_damage(t, dmg);
         let lost = hp_before - self.mons[t].hp;
+        if self.hit_log.is_some() {
+            self.hit_mid = Some(self.hit_snap());
+        }
         let tmax = self.mons[t].maxhp as f64;
         self.mons[a].c_dmg += 100.0 * (lost + absorbed) as f64 / tmax;
         self.mons[t].c_tank += 100.0 * (lost + absorbed) as f64 / tmax;
@@ -3318,6 +3324,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     break;
                 }
                 for t in ts {
+                    self.hit_mid = None;
                     if self.mons[t].alive {
                         let hit = self.do_hit(a, t, mv, power);
                         if hit && !hit_list.contains(&t) {
@@ -3339,8 +3346,10 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                         }
                     }
                     // PvP: snapshot after every single hit on every target, so the client plays them one by one
-                    if let Some(log) = self.hit_log.as_mut() {
-                        log.push((t, self.mons.iter().map(|m| (m.hp, m.shield, m.buffs, m.debuffs)).collect()));
+                    if self.hit_log.is_some() {
+                        let now = self.hit_snap();
+                        let mid = self.hit_mid.take().filter(|m| *m != now);
+                        self.hit_log.as_mut().unwrap().push((t, now, mid));
                     }
                 }
                 if !self.any_living(1 - aside) {
@@ -3796,6 +3805,10 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         }
     }
 
+    fn hit_snap(&self) -> Vec<HitSnap> {
+        self.mons.iter().map(|m| (m.hp, m.shield, m.buffs, m.debuffs)).collect()
+    }
+
     pub fn pvp_available(&self, m: usize) -> Vec<usize> {
         self.available(m).to_vec()
     }
@@ -3804,7 +3817,8 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
     pub fn pvp_act(&mut self, m: usize, idx: usize, tgt: Option<usize>) {
         self.hit_log = Some(Vec::new());
         let ok = self.resolve(m, idx, tgt);
-        if self.hit_log.as_ref().is_some_and(|l| l.len() < 2) {
+        // one hit is only sent when its damage and what reacted to it (PEBBLES, STALWART, ...) need showing apart
+        if self.hit_log.as_ref().is_some_and(|l| l.len() < 2 && !l.iter().any(|x| x.2.is_some())) {
             self.hit_log = None;
         }
         self.mons[m].meter = (0.0f64).max(self.mons[m].meter - 100.0);
