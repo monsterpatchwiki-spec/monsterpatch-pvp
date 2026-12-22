@@ -378,6 +378,14 @@ function showDiffs(prev, next, noHit = -1) {
     const oldB = new Set(o.buffs.map(x => x[0])), oldD = new Set(o.debuffs.map(x => x[0]));
     for (const [n] of m.buffs) if (!oldB.has(n)) { floatText(i, '▲ ' + n, 'st', 250 * k++); logLine(`${owner(m)} ${esc(m.name)} gained ${n}.`); any = true; }
     for (const [n] of m.debuffs) if (!oldD.has(n)) { floatText(i, '▼ ' + n, 'st', 250 * k++); logLine(`${owner(m)} ${esc(m.name)} got ${n}.`); any = true; }
+    // a buff that is gone (ran out, used up like EVADE, or removed, e.g. by BOMB or SCOUNDREL)
+    if (m.alive) {
+      const newB = new Set(m.buffs.map(x => x[0]));
+      for (const n of oldB) if (!newB.has(n)) { floatText(i, '✕ ' + n, 'st', 250 * k++); logLine(`${owner(m)} ${esc(m.name)} lost ${n}.`); any = true; }
+      // a debuff that is gone (ran out or was cleansed)
+      const newD = new Set(m.debuffs.map(x => x[0]));
+      for (const n of oldD) if (!newD.has(n)) { floatText(i, '✕ ' + n, 'st', 250 * k++); logLine(`${owner(m)} ${esc(m.name)} is no longer affected by ${n}.`); any = true; }
+    }
     if (o.alive && !m.alive) { logLine(`<b>${owner(m)} ${esc(m.name)} fainted!</b>`); any = true; }
     if (o.slot !== m.slot) { logLine(`${owner(m)} ${esc(m.name)} moved to ${SLOT_NAME[m.slot].toLowerCase()}.`); any = true; }
   });
@@ -434,17 +442,18 @@ async function runQueue() {
       await wait(320);
       // which mons a step changed (HP, shield, slot or a new status)
       const changed = (a, b) => b.mons.filter((m, k) => { const o = a && a.mons[k]; return o && (o.pct !== m.pct || o.shieldPct !== m.shieldPct || o.slot !== m.slot
-        || m.buffs.some(x => !o.buffs.some(y => y[0] === x[0])) || m.debuffs.some(x => !o.debuffs.some(y => y[0] === x[0]))); }).map(m => m.i);
+        || m.buffs.length !== o.buffs.length || m.debuffs.length !== o.debuffs.length || m.buffs.some(x => !o.buffs.some(y => y[0] === x[0])) || m.debuffs.some(x => !o.debuffs.some(y => y[0] === x[0]))); }).map(m => m.i);
       // a damage move's effect plays on what it hit, never on the attacker itself
       const fxTargets = list => { const l = dmgMove ? list.filter(i => i !== info.actor) : list;
         return l.length ? l : (tg && tg.i !== info.actor ? [tg.i] : (mv && mv.target === 'Self' ? [info.actor] : [])); };
       let from = prev;
       if (ev.hits && prev && !fast()) {
-        // multi-hit move: play each hit on its own (state after each hit; statuses and the rest come with the final state)
+        // multi-hit move: play each hit on its own (HP, shield and statuses after each hit; the rest comes with the final state)
         for (const snap of ev.hits) {
           const mid = { ...prev, mons: prev.mons.map((m, k) => {
-            const [hp, sh] = snap[k], mx = m.maxhp || 100;
-            return { ...m, hp, shield: sh, pct: Math.round(hp * 1000 / mx) / 10, shieldPct: Math.round(sh * 1000 / mx) / 10 };
+            const [hp, sh, bu, de] = snap[k], mx = m.maxhp || 100;
+            const st = bu ? { buffs: bu, debuffs: de } : {};
+            return { ...m, ...st, hp, shield: sh, pct: Math.round(hp * 1000 / mx) / 10, shieldPct: Math.round(sh * 1000 / mx) / 10 };
           }) };
           const hitNow = changed(from, mid).filter(i => !dmgMove || i !== info.actor);
           if (hitNow.length) {
@@ -472,6 +481,7 @@ async function runQueue() {
       await wait(750);
     } else if (info.t === 'end') {
       showDiffs(prev, next);
+      if (info.limit) logLine('Turn limit reached (250 turns): the winner is the side with more MoNs left, then more total HP % left.', 'end');
       renderState(next);
       setActive(-1);
       const txt = info.winner === -1 ? 'Draw!' : info.winner === me() ? 'You win!' : 'You lose!';

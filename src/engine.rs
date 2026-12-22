@@ -197,6 +197,9 @@ pub static LOOK_DEBUG: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| s
 /// max turns-to-kill counted for "hard to remove"
 const HARD_CAP: f64 = 6.0;
 
+/// one mon after one hit: (hp, shield, buffs, debuffs)
+pub type HitSnap = (i64, i64, [i64; N_BUFFS], [i64; N_DEBUFFS]);
+
 pub struct Battle<'a, 'g, R: Rng> {
     pub g: &'g Game,
     pub rng: R,
@@ -222,8 +225,9 @@ pub struct Battle<'a, 'g, R: Rng> {
     kaiju_on: bool,
     /// look-ahead: value of swapping each teammate out of danger this turn (filled in choose)
     swap_bonus: Vec<f64>,
-    /// PvP only: (hp, shield) of every mon after each hit of a multi-hit damage move (for the client's hit-by-hit animation)
-    pub hit_log: Option<Vec<Vec<(i64, i64)>>>,
+    /// PvP only: (hp, shield, buffs, debuffs) of every mon after each hit of a multi-hit damage move
+    /// (for the client's hit-by-hit animation, so e.g. a BOMB that strips INVINCIBLE shows at that hit)
+    pub hit_log: Option<Vec<Vec<HitSnap>>>,
 }
 
 impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
@@ -258,7 +262,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         }
         f
     }
-    fn any_living(&self, side: usize) -> bool {
+    pub fn any_living(&self, side: usize) -> bool {
         self.sides[side].iter().any(|&i| self.mons[i].alive)
     }
     /// the living mon directly behind a FRONT mon (same lane), if any
@@ -471,6 +475,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         }
         if trigger && amount > 0 && self.mons[m].has(p::HEALING_GROVE) && self.rng.random() < 0.5 {
             let side = self.mons[m].side;
+            self.mons[m].reveal(p::HEALING_GROVE);
             self.add_token(side, LEAF, 1, Some(m));
         }
         applied
@@ -483,6 +488,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         }
         if self.mons[m].has(p::STEEL_SKIN) {
             amount = rnd(amount as f64 * 1.15);
+            self.mons[m].reveal(p::STEEL_SKIN);
         }
         let mon = &mut self.mons[m];
         let before = mon.shield;
@@ -494,9 +500,11 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
             _ => self.mons[m].c_tank += pct,
         }
         if self.mons[m].has(p::COUNTER_STANCE) {
+            self.mons[m].reveal(p::COUNTER_STANCE);
             self.apply_buff(m, ATKUP, 3, Some(m), false);
         }
         if self.mons[m].has(p::OVERGUARD) {
+            self.mons[m].reveal(p::OVERGUARD);
             self.apply_buff(m, DEFUP, 2, Some(m), false);
             self.apply_buff(m, RESUP, 2, Some(m), false);
         }
@@ -515,6 +523,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         for k in 0..self.sides[fs].len() {
             let f = self.sides[fs][k];
             if self.mons[f].alive && self.mons[f].has(p::APEX_MON) {
+                self.mons[f].reveal(p::APEX_MON);
                 self.mons[f].meter = (100.0f64).min(self.mons[f].meter + 50.0);
             }
         }
@@ -552,7 +561,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         if tm.has(p::BLUBBER) {
             r += 10.0;
         }
-        if tm.has(p::CHUBBY) && tm.hp * 2 > tm.maxhp {
+        if tm.has(p::CHUBBY) && tm.hp * 2 >= tm.maxhp {
             r += 15.0;
         }
         if tm.spec.item == it::TUFT_OF_FUR && is_front(tm.slot) {
@@ -667,7 +676,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
             dmg *= 1.0 + (am.maxhp - am.hp) as f64 / am.maxhp as f64;
         }
         // WAR PAINT: +30% damage below 50% HP
-        if am.spec.item == it::WAR_PAINT && am.hp * 2 < am.maxhp {
+        if am.spec.item == it::WAR_PAINT && am.hp * 2 <= am.maxhp {
             bonus += 30.0;
         }
         dmg *= 1.0 + bonus / 100.0;
@@ -715,7 +724,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         if tm.known(p::BLUBBER) {
             r += 10.0;
         }
-        if tm.known(p::CHUBBY) && tm.hp * 2 > tm.maxhp {
+        if tm.known(p::CHUBBY) && tm.hp * 2 >= tm.maxhp {
             r += 15.0;
         }
         if tm.k_item && tm.spec.item == it::TUFT_OF_FUR && is_front(tm.slot) {
@@ -760,7 +769,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
             dmg *= 1.0 + (am.maxhp - am.hp) as f64 / am.maxhp as f64;
         }
         // WAR PAINT: +30% damage below 50% HP
-        if am.spec.item == it::WAR_PAINT && am.hp * 2 < am.maxhp {
+        if am.spec.item == it::WAR_PAINT && am.hp * 2 <= am.maxhp {
             bonus += 30.0;
         }
         dmg *= 1.0 + bonus / 100.0;
@@ -839,6 +848,19 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         (35.0f64).min(0.5 * tot)
     }
 
+    /// a fingerprint of everything a passive can change (HP, shield, statuses, slot, turn meter,
+    /// cooldowns, tokens): a passive whose step changed it has visibly done something
+    fn board_fp(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for m in &self.mons {
+            (m.hp, m.shield, m.buffs, m.debuffs, m.slot, m.alive, m.meter.to_bits()).hash(&mut h);
+            m.cds.hash(&mut h);
+        }
+        self.tokens.hash(&mut h);
+        h.finish()
+    }
+
     fn do_hit(&mut self, a: usize, t: usize, mv: &Move, power: i64) -> bool {
         // BURROW: hits from the other side always miss
         if self.mons[t].buffs[BURROW] > 0 && self.mons[a].side != self.mons[t].side {
@@ -888,9 +910,20 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         if self.mons[t].spec.item == it::TUFT_OF_FUR && is_front(self.mons[t].slot) {
             self.mons[t].k_item = true;
         }
+        // the attacker's damage passives show once they change a hit
+        if self.mons[a].has(p::BERSERKER) && self.mons[a].hp < self.mons[a].maxhp {
+            self.mons[a].reveal(p::BERSERKER);
+        }
         let mut dmg = self.base_damage(a, t, mv, power) * self.rng.uniform(0.9, 1.1);
-        if self.rng.random() * 100.0 < self.crit_chance(a, mv) as f64 && !self.crit_proof(t) {
-            dmg *= CRIT_MULT;
+        if self.rng.random() * 100.0 < self.crit_chance(a, mv) as f64 {
+            if self.mons[a].has(p::WARP_SPEED) && self.mons[a].buffs[HASTE] > 0 {
+                self.mons[a].reveal(p::WARP_SPEED);
+            }
+            if !self.crit_proof(t) {
+                dmg *= CRIT_MULT;
+            } else if self.mons[t].has(p::SLIMEY_STUFF) {
+                self.mons[t].reveal(p::SLIMEY_STUFF);
+            }
         }
         let mut dmg = rnd(dmg).max(1);
         if self.mons[t].buffs[INVINCIBLE] > 0 {
@@ -916,21 +949,24 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                 self.give_shield(a, rnd(dealt as f64 * mv.drain_shield).max(1), Some(a));
             }
         }
-        // ON ATTACK (per hit)
-        if self.mons[t].alive {
-            if self.mons[a].has(p::SCOUNDREL) && self.rng.random() < 0.5 {
-                self.remove_buffs(t, 1);
-            }
-            let item = self.mons[a].spec.item;
-            if item == it::BALL_OF_FIRE && self.rng.random() < 0.5 {
-                self.mons[a].k_item = true;
-                self.apply_debuff(t, BURN, 2, Some(a));
-            }
+        // ON ATTACK (per hit). The game (ApplyDamageToTarget) runs these BEFORE the move's own effects:
+        // the attacker's passives in list order (SCOUNDREL at its place), then the held item.
+        // So e.g. VENOMOUS' POISON is still blocked by HEXPROOF when the move then removes all BUFFS.
+        let k = mv.scoundrel_at.min(mv.hit_extra.len());
+        if k > 0 {
+            self.apply_effects(a, t, mv, &mv.hit_extra[..k]);
+        }
+        if self.mons[t].alive && self.mons[a].has(p::SCOUNDREL) && self.rng.random() < 0.5 && self.remove_buffs(t, 1) > 0 {
+            self.mons[a].reveal(p::SCOUNDREL);
+        }
+        if k < mv.hit_extra.len() {
+            self.apply_effects(a, t, mv, &mv.hit_extra[k..]);
+        }
+        if self.mons[t].alive && self.mons[a].spec.item == it::BALL_OF_FIRE && self.rng.random() < 0.5 {
+            self.mons[a].k_item = true;
+            self.apply_debuff(t, BURN, 2, Some(a));
         }
         self.apply_effects(a, t, mv, &mv.effects);
-        if !mv.hit_extra.is_empty() {
-            self.apply_effects(a, t, mv, &mv.hit_extra);
-        }
         // EXPUNGE: up to 3 of the target's POISON stacks trigger at once and are used up
         if mv.expunge && self.mons[t].hp > 0 && self.mons[t].debuffs[POISON] > 0 {
             let used = self.mons[t].debuffs[POISON].min(3);
@@ -949,6 +985,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         let spec = self.mons[t].spec;
         let tside = self.mons[t].side;
         for &q in &spec.passives {
+            let fp0 = self.board_fp();
             match q {
                 p::STALWART => {
                     let amt = rnd(self.mons[t].maxhp as f64 * 0.05);
@@ -1009,6 +1046,10 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     self.apply_buff(t, RESUP, 2, Some(t), false);
                 }
                 _ => {}
+            }
+            // the enemy card shows a passive once it has done something
+            if self.board_fp() != fp0 {
+                self.mons[t].reveal(q);
             }
         }
         match spec.item {
@@ -1130,6 +1171,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
 
     fn on_swap(&mut self, m: usize) {
         if self.mons[m].has(p::ELASTIC) {
+            self.mons[m].reveal(p::ELASTIC);
             self.apply_buff(m, INVINCIBLE, 2, Some(m), false);
         }
     }
@@ -1145,6 +1187,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                 if BATTLE_START_SEEN.contains(&q) && ((q != p::BRUISER && q != p::BUSHIDO) || self.mons[m].front()) {
                     self.mons[m].reveal(q);
                 }
+                let fp0 = self.board_fp();
                 match q {
                     p::ANIMATED => self.apply_buff(m, HASTE, 2, Some(m), false),
                     p::STINKY => {
@@ -1221,6 +1264,9 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                         self.give_shield(m, amt, Some(m));
                     }
                     _ => {}
+                }
+                if self.board_fp() != fp0 {
+                    self.mons[m].reveal(q);
                 }
             }
             match spec.item {
@@ -1328,22 +1374,23 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                 return;
             }
             let hpfrac = self.mons[m].hpf();
+            let fp0 = self.board_fp();
             match q {
                 p::SHORT_REST => {
-                    if hpfrac < 0.75 {
+                    if hpfrac <= 0.75 {
                         let amt = rnd(self.mons[m].maxhp as f64 * 0.10);
                         self.heal(m, amt, Some(m), false);
                     }
                 }
                 p::LONG_REST => {
-                    if hpfrac < 0.5 && !self.mons[m].once.has(q) {
+                    if hpfrac <= 0.5 && !self.mons[m].once.has(q) {
                         self.mons[m].once.add(q);
                         let amt = self.mons[m].maxhp;
                         self.heal(m, amt, Some(m), false);
                     }
                 }
                 p::APOCALYPSE => {
-                    if hpfrac < 0.25 {
+                    if hpfrac <= 0.25 {
                         for c in self.mons[m].cds.iter_mut() {
                             *c = 0;
                         }
@@ -1358,7 +1405,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     }
                 }
                 p::LAST_STAND => {
-                    if hpfrac < 0.5 && !self.mons[m].once.has(q) {
+                    if hpfrac <= 0.5 && !self.mons[m].once.has(q) {
                         self.mons[m].once.add(q);
                         self.apply_buff(m, INVINCIBLE, 2, Some(m), false);
                     }
@@ -1394,7 +1441,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     }
                 }
                 p::RAINBOW_AURA => {
-                    if hpfrac < 0.75 {
+                    if hpfrac <= 0.75 {
                         self.apply_buff(m, REGEN, 3, Some(m), false);
                     }
                 }
@@ -1421,7 +1468,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     }
                 }
                 p::DRAGOON_SOUL => {
-                    if hpfrac < 0.5 && !self.mons[m].once.has(q) {
+                    if hpfrac <= 0.5 && !self.mons[m].once.has(q) {
                         self.mons[m].once.add(q);
                         self.mons[m].debuffs = [0; N_DEBUFFS];
                         let amt = self.mons[m].maxhp;
@@ -1430,9 +1477,12 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                 }
                 _ => {}
             }
+            if self.board_fp() != fp0 {
+                self.mons[m].reveal(q);
+            }
         }
         let mon = &self.mons[m];
-        if spec.item == it::PLUMBERRY && mon.hp * 2 < mon.maxhp && !mon.once_plum {
+        if spec.item == it::PLUMBERRY && mon.hp * 2 <= mon.maxhp && !mon.once_plum {
             self.mons[m].once_plum = true;
             let amt = rnd(self.mons[m].maxhp as f64 * 0.15);
             self.heal(m, amt, Some(m), false);
@@ -1460,10 +1510,13 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         for &q in &spec.passives {
             if q == p::REGEN_SCALES {
                 let amt = rnd(self.mons[m].maxhp as f64 * 0.10);
-                self.heal(m, amt, Some(m), false);
+                if self.heal(m, amt, Some(m), false) > 0 {
+                    self.mons[m].reveal(q);
+                }
             } else if q == p::HEAVY_PLATE {
                 let amt = rnd(self.mons[m].maxhp as f64 * 0.10);
                 self.give_shield(m, amt, Some(m));
+                self.mons[m].reveal(q);
             }
         }
     }
@@ -2421,7 +2474,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         if am.has(p::BERSERKER) {
             dmg *= 1.0 + (am.maxhp - am.hp) as f64 / am.maxhp as f64;
         }
-        if am.spec.item == it::WAR_PAINT && am.hp * 2 < am.maxhp {
+        if am.spec.item == it::WAR_PAINT && am.hp * 2 <= am.maxhp {
             bonus += 30.0;
         }
         dmg *= 1.0 + bonus / 100.0;
@@ -2575,7 +2628,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
         if em.known(p::BERSERKER) {
             dmg *= 1.0 + (em.maxhp - em.hp) as f64 / em.maxhp as f64;
         }
-        if em.k_item && em.spec.item == it::WAR_PAINT && em.hp * 2 < em.maxhp {
+        if em.k_item && em.spec.item == it::WAR_PAINT && em.hp * 2 <= em.maxhp {
             bonus += 30.0;
         }
         dmg *= 1.0 + bonus / 100.0;
@@ -3286,7 +3339,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     }
                     // PvP: snapshot after every single hit on every target, so the client plays them one by one
                     if let Some(log) = self.hit_log.as_mut() {
-                        log.push(self.mons.iter().map(|m| (m.hp, m.shield)).collect());
+                        log.push(self.mons.iter().map(|m| (m.hp, m.shield, m.buffs, m.debuffs)).collect());
                     }
                 }
                 if !self.any_living(1 - aside) {
@@ -3325,6 +3378,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     if mv.cat == 1 {
                         self.heal(t, amt, Some(a), true);
                         if self.mons[a].has(p::MANA_GIFT) && t != a {
+                            self.mons[a].reveal(p::MANA_GIFT);
                             for c in self.mons[t].cds.iter_mut() {
                                 if *c > 0 {
                                     *c -= 1;
@@ -3334,6 +3388,7 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
                     } else {
                         self.give_shield(t, amt, Some(a));
                         if self.mons[a].has(p::PROTECTOR) && self.rng.random() < 0.5 {
+                            self.mons[a].reveal(p::PROTECTOR);
                             self.apply_buff(t, DEFUP, 2, Some(a), false);
                         }
                     }
@@ -3473,6 +3528,22 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
     /// advance to the next mon's turn. Turns that need no choice (stun, no move available, fainted at
     /// turn start) are played here and reported as Auto; otherwise the turn-start effects have run and
     /// the mon's owner must call pvp_act.
+    /// PvP turn limit: the side with more MoNs standing wins; then the higher total HP % left
+    /// (each MoN's HP / max HP, added up); a draw only if both are equal
+    pub fn turn_limit_winner(&self) -> i32 {
+        let count = |s: usize| self.sides[s].iter().filter(|&&i| self.mons[i].alive).count();
+        let hp = |s: usize| -> f64 { self.sides[s].iter().filter(|&&i| self.mons[i].alive).map(|&i| self.mons[i].hp as f64 / self.mons[i].maxhp as f64).sum() };
+        let (c0, c1) = (count(0), count(1));
+        if c0 != c1 {
+            return if c0 > c1 { 0 } else { 1 };
+        }
+        let (h0, h1) = (hp(0), hp(1));
+        if (h0 - h1).abs() > 1e-9 {
+            return if h0 > h1 { 0 } else { 1 };
+        }
+        -1
+    }
+
     pub fn pvp_next(&mut self) -> PvpStep {
         let la = self.any_living(0);
         let lb = self.any_living(1);
@@ -3481,8 +3552,8 @@ impl<'a, 'g, R: Rng> Battle<'a, 'g, R> {
             return PvpStep::Over(self.winner);
         }
         if self.turn_count >= MAX_TURNS {
-            self.winner = -1;
-            return PvpStep::Over(-1);
+            self.winner = self.turn_limit_winner();
+            return PvpStep::Over(self.winner);
         }
         let alive: Vec<usize> = (0..self.mons.len()).filter(|&i| self.mons[i].alive).collect();
         let mut ready: Vec<usize> = alive.iter().copied().filter(|&i| self.mons[i].meter >= 99.999).collect();

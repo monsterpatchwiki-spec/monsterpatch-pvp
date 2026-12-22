@@ -149,6 +149,9 @@ pub struct Move {
     pub crit_bonus: i64,
     pub dmg_pct: f64,
     pub hit_extra: Vec<Eff>,
+    /// SCOUNDREL's place among the holder's passives: the game runs ON ATTACK passives in list order,
+    /// so SCOUNDREL goes after the first `scoundrel_at` hit_extra entries (passives only; the item's come last)
+    pub scoundrel_at: usize,
     pub slugger: bool,
     pub is_song: bool,
     pub damaging: bool,
@@ -554,7 +557,7 @@ impl Game {
             moves.insert(name.clone(), Move {
                 name: name.clone(), house, phys: m["pm"].as_str().unwrap().to_uppercase().starts_with('P'), cat,
                 power, trig, stat, target, cd, tag, effects, consume, faint, crit_bonus: 0, dmg_pct: 0.0,
-                hit_extra: Vec::new(), slugger: false, is_song, damaging: cat == 0 && (power > 0 || shielded_power > 0),
+                hit_extra: Vec::new(), scoundrel_at: 0, slugger: false, is_song, damaging: cat == 0 && (power > 0 || shielded_power > 0),
                 drain_heal: drain("HEAL equal to 50% of the damage dealt"), drain_shield: drain("Gain SHIELD equal to 50% of the damage dealt"),
                 expunge: txt.starts_with("Trigger up to 3 of the target's POISON"), shielded_power, feral: false, bomb: false, mul: 1.0, kaiju: false, alt: None,
             });
@@ -640,6 +643,9 @@ impl Game {
         let n = mv.name.clone();
         let tgt0 = mv.target; // the game checks FERAL against the move's target before passives change it
         for &pn in passives {
+            if pn == "SCOUNDREL" {
+                mv.scoundrel_at = mv.hit_extra.len();
+            }
             if mv.cat == 0 {
                 match pn {
                     "CRITICAL EYE" if mv.target == Tgt::RE => mv.crit_bonus += 25,

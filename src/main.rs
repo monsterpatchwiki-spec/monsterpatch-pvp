@@ -418,7 +418,7 @@ fn state_view(b: &B, viewer: usize) -> Value {
 }
 
 fn push_event(events: &mut Vec<[Value; 2]>, b: &mut B, info: Value) {
-    // a multi-hit move: [hp, shield] of every mon after each hit (the foe's as % of max HP, like the state)
+    // a multi-hit move: [hp, shield, buffs, debuffs] of every mon after each hit (the foe's HP as % of max HP, like the state)
     let hits = b.hit_log.take();
     // who acts next as of this event, so the page's turn order follows the turn it is showing
     let order = b.pvp_order(if info["t"] == "turn" { info["actor"].as_u64().map(|m| m as usize) } else { None }, 8);
@@ -426,9 +426,11 @@ fn push_event(events: &mut Vec<[Value; 2]>, b: &mut B, info: Value) {
         let mut e = json!({"info": info, "state": state_view(b, v), "order": order});
         if let Some(h) = &hits {
             let pct = |x: i64, mx: i64| (x as f64 * 1000.0 / mx as f64).round() / 10.0;
-            e["hits"] = json!(h.iter().map(|snap| snap.iter().enumerate().map(|(i, &(hp, sh))| {
+            e["hits"] = json!(h.iter().map(|snap| snap.iter().enumerate().map(|(i, &(hp, sh, bu, de))| {
                 let m = &b.mons[i];
-                if m.side == v { json!([hp, sh]) } else { json!([pct(hp, m.maxhp), pct(sh, m.maxhp)]) }
+                let bu: Vec<Value> = (0..N_BUFFS).filter(|&k| bu[k] != 0).map(|k| json!([BUFFS[k], bu[k]])).collect();
+                let de: Vec<Value> = (0..N_DEBUFFS).filter(|&k| de[k] != 0).map(|k| json!([DEBUFFS[k], de[k]])).collect();
+                if m.side == v { json!([hp, sh, bu, de]) } else { json!([pct(hp, m.maxhp), pct(sh, m.maxhp), bu, de]) }
             }).collect::<Vec<_>>()).collect::<Vec<_>>());
         }
         e
@@ -444,7 +446,8 @@ fn advance(room: &mut Room) {
         match b.pvp_next() {
             PvpStep::Over(w) => {
                 *over = Some(w);
-                push_event(events, b, json!({"t": "end", "winner": w}));
+                let limit = b.any_living(0) && b.any_living(1);
+                push_event(events, b, json!({"t": "end", "winner": w, "limit": limit}));
                 break;
             }
             PvpStep::Auto(m, why) => push_event(events, b, json!({"t": "skip", "actor": m, "why": why})),

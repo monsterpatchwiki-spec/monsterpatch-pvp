@@ -356,9 +356,34 @@ fn shield_bash_triggers_on_shielded() {
     assert!(plain.mons[0].shield > 0 && !plain.mons[0].has_any_buff());
 }
 #[test]
-fn hp_limits_follow_the_text() {
+fn on_attack_passives_before_move_effects() {
+    // the game runs the attacker's ON ATTACK passives before the move's own effects: HEXPROOF still blocks
+    // RES BREAKER's debuff, then HEX removes all BUFFS (HEX: 1 hit, Single Enemy)
+    let hexed = |x: &mut B| { for m in x.mons.iter_mut() { m.maxhp = 100_000; m.hp = 100_000; } x.mons[1].buffs[HEXPROOF] = 5; };
+    let a = spec(FOE, &["RES BREAKER"], &["HEX"]);
+    for seed in 1..=200 {
+        let mut x = board(a, foe(), seed);
+        hexed(&mut x);
+        assert!(x.resolve(0, 0, Some(1)));
+        assert_eq!(x.mons[1].debuffs[RESBRK], 0, "seed {seed}");
+    }
+    // passives in list order: VENOMOUS before SCOUNDREL never poisons through HEXPROOF; SCOUNDREL first can
+    let poisoned = |ps: &[&str]| {
+        let a = spec(FOE, ps, &["MURK"]);
+        (1..=200).filter(|&seed| {
+            let mut x = board(a, foe(), seed);
+            hexed(&mut x);
+            x.resolve(0, 0, Some(1));
+            x.mons[1].debuffs[POISON] > 0
+        }).count()
+    };
+    assert_eq!(poisoned(&["VENOMOUS", "SCOUNDREL"]), 0);
+    assert!(poisoned(&["SCOUNDREL", "VENOMOUS"]) > 50);
+}
+#[test]
+fn hp_limits_match_the_game() {
     assert_eq!((rnd(10.5), rnd(11.5), rnd(10.51), rnd(0.4)), (10, 12, 11, 0));
-    // "less than X%": nothing at exactly X%, works one HP below
+    // the game counts the exact line: works at exactly X%, nothing one HP above (user, Dec 21: match the game here)
     let at = |ps: &[&str], item: Option<&str>, hp: i64| {
         let mut x = board(spec_item(FOE, ps, &["BONK"], item), foe(), 1);
         x.mons[0].maxhp = 200;
@@ -368,14 +393,14 @@ fn hp_limits_follow_the_text() {
         let m = &x.mons[0];
         (m.hp, m.buffs[INVINCIBLE], m.buffs[REGEN], m.cds[0])
     };
-    for (p, lim, below) in [("SHORT REST", 150, (169, 0, 0, 2)), ("LONG REST", 100, (200, 0, 0, 2)), ("DRAGOON SOUL", 100, (200, 0, 0, 2)),
-        ("LAST STAND", 100, (99, 2, 0, 2)), ("RAINBOW AURA", 150, (149, 0, 3, 2)), ("APOCALYPSE", 50, (49, 0, 0, 0))] {
-        assert_eq!(at(&[p], None, lim), (lim, 0, 0, 2), "{p} at the limit");
-        assert_eq!(at(&[p], None, lim - 1), below, "{p} below");
+    for (p, lim, at_lim) in [("SHORT REST", 150, (170, 0, 0, 2)), ("LONG REST", 100, (200, 0, 0, 2)), ("DRAGOON SOUL", 100, (200, 0, 0, 2)),
+        ("LAST STAND", 100, (100, 2, 0, 2)), ("RAINBOW AURA", 150, (150, 0, 3, 2)), ("APOCALYPSE", 50, (50, 0, 0, 0))] {
+        assert_eq!(at(&[p], None, lim), at_lim, "{p} at the limit");
+        assert_eq!(at(&[p], None, lim + 1), (lim + 1, 0, 0, 2), "{p} above");
     }
-    assert_eq!(at(&[], Some("PLUMBERRY"), 100).0, 100);
-    assert_eq!(at(&[], Some("PLUMBERRY"), 99).0, 129);
-    // CHUBBY: "greater than 50%"; WAR PAINT: "below 50%"
+    assert_eq!(at(&[], Some("PLUMBERRY"), 100).0, 130);
+    assert_eq!(at(&[], Some("PLUMBERRY"), 101).0, 101);
+    // CHUBBY: 50% or more; WAR PAINT: 50% or less (the game's checks)
     let g = game();
     let (b, c, w) = (spec(FOE, &[], &["BONK"]), spec(FOE, &["CHUBBY"], &["BONK"]), spec_item(FOE, &[], &["BONK"], Some("WAR PAINT")));
     let dmg = |a: &'static Spec, ahp: i64, t: &'static Spec, hp: i64| {
@@ -386,10 +411,10 @@ fn hp_limits_follow_the_text() {
         x.base_damage(0, 1, &g.moves["BONK"], 40)
     };
     let d = dmg(b, 200, b, 200);
-    assert!((dmg(b, 200, c, 101) - d * 0.85).abs() < 1e-6);
-    assert_eq!(dmg(b, 200, c, 100), d);
-    assert_eq!(dmg(w, 100, b, 200), d);
-    assert!((dmg(w, 99, b, 200) - d * 1.3).abs() < 1e-6);
+    assert!((dmg(b, 200, c, 100) - d * 0.85).abs() < 1e-6);
+    assert_eq!(dmg(b, 200, c, 99), d);
+    assert!((dmg(w, 100, b, 200) - d * 1.3).abs() < 1e-6);
+    assert_eq!(dmg(w, 101, b, 200), d);
 }
 
 /// moves and passives that do nothing (or the wrong thing) in the live v0.829 build: here they follow their text
@@ -505,6 +530,74 @@ fn noconut_is_a_coin_flip() {
         if m.shield > 0 { n += 1; assert_eq!(m.shield, (m.maxhp as f64 * 0.15).round() as i64); }
     }
     assert!((430..570).contains(&n), "{n}");
+}
+
+#[test]
+fn bomb_strips_buffs_each_hit_like_the_game() {
+    // game DungeonItemsOnHit: after every hit of a move with 2+ triggers (GHOSTLY counts), even one INVINCIBLE blocked
+    let a = spec_item("Demigorgon", &["GHOSTLY", "GHOSTLY"], &["GHOST BREATH"], Some("BOMB"));
+    let mut through = 0;
+    for seed in 1..=50 {
+        let mut x = board(a, foe(), seed);
+        for i in 1..3 { x.mons[i].buffs[INVINCIBLE] = 3; x.mons[i].buffs[HEXPROOF] = 5; }
+        let before: Vec<i64> = x.mons.iter().map(|m| m.hp + m.shield).collect();
+        x.resolve(0, 0, None);
+        for i in 1..3 {
+            assert_eq!((x.mons[i].buffs[INVINCIBLE], x.mons[i].buffs[HEXPROOF]), (0, 0), "seed {seed}");
+            if x.mons[i].hp + x.mons[i].shield < before[i] { through += 1; }
+        }
+    }
+    assert!(through > 90, "{through}");
+    // without BOMB every hit is blocked
+    let a = spec("Demigorgon", &["GHOSTLY", "GHOSTLY"], &["GHOST BREATH"]);
+    for seed in 1..=50 {
+        let mut x = board(a, foe(), seed);
+        for i in 1..3 { x.mons[i].buffs[INVINCIBLE] = 3; }
+        let before: Vec<i64> = x.mons.iter().map(|m| m.hp + m.shield).collect();
+        x.resolve(0, 0, None);
+        for i in 1..3 { assert_eq!(x.mons[i].hp + x.mons[i].shield, before[i]); assert_eq!(x.mons[i].buffs[INVINCIBLE], 3); }
+    }
+}
+
+#[test]
+fn passives_show_once_they_act() {
+    let name = |x: &B, i: usize| x.mons[i].k_pass.iter().map(|&q| game().pnames[q as usize].clone()).collect::<Vec<_>>();
+    // ON DAMAGED: STALWART shows after a hit, ROCK ARMOR too
+    let b = spec(FOE, &["STALWART", "ROCK ARMOR"], &["BONK"]);
+    let x = hitting(foe(), b, |_| {}, Some(1));
+    assert!(name(&x, 1).contains(&"STALWART".to_string()) && name(&x, 1).contains(&"ROCK ARMOR".to_string()), "{:?}", name(&x, 1));
+    assert!(name(&x, 2).is_empty());
+    // a passive that did nothing stays hidden: SHORT REST at full HP
+    let mut x = board(spec(FOE, &["SHORT REST"], &["BONK"]), foe(), 1);
+    x.turn_start_passives(0);
+    assert!(name(&x, 0).is_empty());
+    x.mons[0].hp = x.mons[0].maxhp / 2;
+    x.turn_start_passives(0);
+    assert_eq!(name(&x, 0), vec!["SHORT REST".to_string()]);
+    // STEEL SKIN on any shield gain
+    let mut x = board(spec(FOE, &["STEEL SKIN"], &["BONK"]), foe(), 1);
+    x.give_shield(0, 10, Some(0));
+    assert_eq!(name(&x, 0), vec!["STEEL SKIN".to_string()]);
+}
+
+#[test]
+fn turn_limit_goes_by_mons_then_hp() {
+    let mut x = board(foe(), foe(), 1);
+    x.turn_count = MAX_TURNS;
+    // 1 vs 2 standing: side 1 wins even with less HP
+    x.mons[2].hp = 1;
+    assert!(matches!(x.pvp_next(), PvpStep::Over(1)));
+    // same count: more total HP % wins
+    let mut x = Battle::new(game(), &[(foe(), 2), (foe(), 4)], &[(foe(), 2), (foe(), 4)], PyRandom::new(1));
+    x.turn_count = MAX_TURNS;
+    x.mons[0].hp = x.mons[0].maxhp / 2;
+    assert!(matches!(x.pvp_next(), PvpStep::Over(1)));
+    x.mons[2].hp = x.mons[2].maxhp / 4;
+    assert!(matches!(x.pvp_next(), PvpStep::Over(0)));
+    // all equal: draw
+    let mut x = Battle::new(game(), &[(foe(), 2)], &[(foe(), 2)], PyRandom::new(1));
+    x.turn_count = MAX_TURNS;
+    assert!(matches!(x.pvp_next(), PvpStep::Over(-1)));
 }
 
 // ---- the game's own AI
