@@ -207,11 +207,29 @@ function showTab(t) {
   if (t === 'builder' && bDirty) renderBuilder();   // keep the unsaved edits
   else if (t === 'builder') {
     bLoad();
-    const sig = list => JSON.stringify(list.map(x => [x.mon, +x.slot, [...(x.moves || [])].filter(Boolean).sort(), [...(x.passives || [])].filter(Boolean).map(p => p.toUpperCase()).sort(),
+    // compared without what doesn't matter: how the MoN's name is written, letter case, spaces, order
+    const U = v => String(v || '').trim().toUpperCase();
+    const sig = list => JSON.stringify(list.map(x => [(entryOf(x) || {}).key || U(x.mon), +x.slot, [...(x.moves || [])].filter(Boolean).map(U).sort(), [...(x.passives || [])].filter(Boolean).map(U).sort(),
       STATS.map(k => +((x.stats || {})[k] || {}).growth || 0)]));
     const before = sig(teamOut());
     const after = sig(bModels.filter(m => m.key).map(modelToSquad));
-    if (before !== after && !bNote) { setDirty(true); lobbyMsg('This team had picks the game does not allow together (more than one from a level-up row). It has been laid out on the game\'s rows: check its moves and passives, then press SAVE TEAM.', true); }
+    if (before !== after && !bNote) {
+      // say exactly what the builder changed, MoN by MoN
+      const saved = teamOut(), now = bModels.filter(m => m.key).map(modelToSquad), up = x => String(x || '').trim().toUpperCase();
+      const nm = s => (entryOf(s) || {}).key || String(s.mon || '?');
+      const diffs = saved.map(s => {
+        const n = now.find(x => +x.slot === +s.slot && nm(x) === nm(s)) || now.find(x => nm(x) === nm(s));
+        if (!n) return `${nm(s)}: not found in the game data`;
+        const lost = k => (s[k] || []).filter(x => x && !(n[k] || []).map(up).includes(up(x)));
+        const got = k => (n[k] || []).filter(x => x && !(s[k] || []).map(up).includes(up(x)));
+        const g = STATS.filter(k => (+((s.stats || {})[k] || {}).growth || 0) !== (+((n.stats || {})[k] || {}).growth || 0));
+        const parts = [...lost('moves').map(x => `-${x}`), ...got('moves').map(x => `+${x}`), ...lost('passives').map(x => `-${x}`), ...got('passives').map(x => `+${x}`),
+          ...(g.length ? [`growth ${g.join('/')}`] : []), ...(+n.slot !== +s.slot ? [`slot ${s.slot}→${n.slot}`] : [])];
+        return parts.length ? `${nm(s)}: ${parts.join(', ')}` : '';
+      }).filter(Boolean);
+      setDirty(true);
+      lobbyMsg('This team had picks the game does not allow together (more than one from a level-up row). It has been laid out on the game\'s rows: check its moves and passives, then press SAVE TEAM.' + (diffs.length ? ' Changed: ' + diffs.join('; ') + '.' : ''), true);
+    }
     renderBuilder();
   }
   if (t === 'admin') adminSearch();
