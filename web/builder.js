@@ -388,9 +388,10 @@ document.addEventListener('click', ev => {
   let m = modelAt(slot);
   const v = el.dataset.v;
   if (act === 'mon') {
+    const nick = m ? m.nick || '' : '';   // the slot's nickname stays when its MoN is changed
     bModels = bModels.filter(x => x.slot !== slot);
     const e = v && entryByKey(v);
-    if (e) { const n = newModel(e, slot); n.moves = [...n.moves]; bModels.push(n); }
+    if (e) { const n = newModel(e, slot); n.moves = [...n.moves]; n.nick = nick; bModels.push(n); }
     return tbChanged();
   }
   if (!m) return renderBuilder();
