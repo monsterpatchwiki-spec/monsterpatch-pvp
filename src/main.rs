@@ -249,7 +249,8 @@ fn parse_team(v: &Value) -> Result<Vec<(Spec, u8)>, String> {
         let mut passives: Vec<String> = Vec::new();
         for p in s["passives"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
             let p = p.as_str().unwrap_or("").trim().to_uppercase();
-            if p.is_empty() || passives.contains(&p) {
+            // the same passive may be taken twice (e.g. GHOSTLY on two rows); each copy needs its own slot below
+            if p.is_empty() {
                 continue;
             }
             if !g.pid.contains_key(&p) {
@@ -323,7 +324,7 @@ fn team_sheet(v: &Value, team: &[(Spec, u8)]) -> Value {
         let mut passives: Vec<String> = Vec::new();
         for p in s["passives"].as_array().into_iter().flatten() {
             let p = p.as_str().unwrap_or("").trim().to_uppercase();
-            if !p.is_empty() && !passives.contains(&p) { passives.push(p); }
+            if !p.is_empty() { passives.push(p); }
         }
         let item = s["item"].as_str().map(|x| x.trim().to_uppercase()).filter(|x| !x.is_empty() && x != "NONE");
         let vibe = s["vibe"].as_str().and_then(|x| x.split_whitespace().next()).filter(|x| g().vibes.contains_key(*x));
@@ -1780,5 +1781,25 @@ mod security_tests {
     fn weak_passwords_are_refused() {
         for p in ["Password123", "aaaaaaaa", "12345678", "short"] { assert!(crate::accounts::valid_password(p).is_err(), "{p}"); }
         assert!(crate::accounts::valid_password("teal-otter-92-lamp").is_ok());
+    }
+    #[test]
+    fn a_passive_taken_twice_stays_twice() {
+        // Demigorgon with GHOSTLY on two rows: both copies reach the battle, and GHOST BREATH gets +2 hits from each
+        super::GAME.get_or_init(|| Box::leak(Box::new(crate::data::Game::load("data/game_data.json"))));
+        let team = serde_json::json!([{"mon": "Demigorgon", "slot": 1, "moves": ["GHOST BREATH"],
+            "passives": ["LIMIT BREAK", "ANIMATED", "GHOSTLY", "GHOSTLY"], "stats": {}}]);
+        let t = super::parse_team(&team).unwrap();
+        let g = super::g();
+        let names: Vec<&str> = t[0].0.passives.iter().map(|&p| g.pnames[p as usize].as_str()).collect();
+        assert_eq!(names.iter().filter(|&&n| n == "GHOSTLY").count(), 2, "{names:?}");
+        let base = g.moves["GHOST BREATH"].trig;
+        assert_eq!(t[0].0.moves[0].trig, base + 4);
+        // and the team record keeps both
+        let sheet = super::team_sheet(&team, &t);
+        assert_eq!(sheet[0]["passives"].as_array().unwrap().iter().filter(|x| *x == "GHOSTLY").count(), 2);
+        // GHOSTLY is also a starting passive (bred), so a third copy fits; a fourth has no slot left
+        let four = serde_json::json!([{"mon": "Demigorgon", "slot": 1, "moves": ["GHOST BREATH"],
+            "passives": ["GHOSTLY", "GHOSTLY", "GHOSTLY", "GHOSTLY"], "stats": {}}]);
+        assert!(super::parse_team(&four).is_err());
     }
 }

@@ -62,22 +62,24 @@ function squadToModel(s, i) {
   const rows = e.growth.rows;
   const up = x => String(x || '').trim().toUpperCase();
   const moves = [...new Set((s.moves || []).map(up).filter(Boolean))];
-  const passives = [...new Set((s.passives || []).map(up).filter(Boolean))];
+  // a passive may be on the list twice (taken on two rows): keep every copy
+  const passives = (s.passives || []).map(up).filter(Boolean);
+  const without = (list, x) => { const i = list.indexOf(x); return i < 0 ? list.slice() : [...list.slice(0, i), ...list.slice(i + 1)]; };
   const picks = {};
   Object.assign(picks, fitRows(rows.filter(r => r.kind === 'move'), moves.filter(m => m !== e.growth.startingMove), true));
   // the starting passive: an own one if listed, else the one that isn't on a passive row
   let start = passives.find(p => e.growth.startPassives.includes(p));
-  let rest = passives.filter(p => p !== start);
+  let rest = without(passives, start);
   let fit = fitRows(rows.filter(r => r.kind === 'passive'), rest);
   if (!fit) {   // (no starting passive and everything fits the rows: it was left blank)
-    for (const p of passives) {
-      const f = fitRows(rows.filter(r => r.kind === 'passive'), passives.filter(x => x !== p));
+    for (const p of new Set(passives)) {
+      const f = fitRows(rows.filter(r => r.kind === 'passive'), without(passives, p));
       if (f) { start = p; fit = f; break; }
     }
   }
   if (!fit) {   // something isn't available any more: keep every passive that still is
     if (!start) start = rest.find(p => (DEX.bredPool || []).includes(p) && !rows.some(r => r.kind === 'passive' && rowOpts(r).includes(p)));
-    fit = fitRows(rows.filter(r => r.kind === 'passive'), passives.filter(p => p !== start), true);
+    fit = fitRows(rows.filter(r => r.kind === 'passive'), without(passives, start), true);
   }
   Object.assign(picks, fit);
   const pts = [];
