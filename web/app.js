@@ -149,7 +149,7 @@ async function poll() {
     let r;
     try { r = (await WS.next('state', { room: sess.room, token: sess.token, since: seen })) || await api(`/api/state?room=${encodeURIComponent(sess.room)}&v=${ver}&since=${seen}`, null, sess.token); }
     catch (e) { if (/no such room|not a player/.test(e.message)) { sessionStorage.removeItem('mppvp_sess'); $('roomTag').classList.add('hidden'); lobbyMsg('That battle has ended or the server restarted.'); sess = null; return; } await sleep(1500); continue; }
-    ver = r.v; players = r.players; over = r.over; ranked = r.ranked; clock = r.clock ? { side: r.clock.side, until: Date.now() + r.clock.ms } : null; result = r.result; endHow = r.how;
+    ver = r.v; players = r.players; over = r.over; ranked = r.ranked; clock = r.clock ? { side: r.clock.side, until: Date.now() + r.clock.ms, ready: r.clock.ready !== false, full: r.clock.full || 45000 } : null; result = r.result; endHow = r.how;
     if (r.started && $('battle').classList.contains('hidden')) showBattle();
     if (firstPoll) { firstPoll = false; catchUpTo = r.events.length - 1; }   // replay all but the newest at once
     if (r.events.length) { seen += r.events.length; queue.push(...r.events); }
@@ -533,6 +533,13 @@ function renderOrder() {
   o.innerHTML = turnOrder.map((i, k) => { const m = state.mons[i]; return `<div class="${m.side === me() ? 'me' : 'foe'}"><span class="ok">${k === 0 ? '▶' : k + '.'}</span> <img src="${m.sprite}" alt=""> <span class="onm">${esc(m.name)}</span></div>`; }).join('');
 }
 
+/// ranked: tell the server the moves are on screen, so the turn clock starts now (once per turn)
+let readySent = -1;
+function tellReady() {
+  if (!sess || !ranked || !clock || clock.ready || clock.side !== me() || readySent === seen) return;
+  readySent = seen;
+  api('/api/ready', { room: sess.room, seen }, sess.token).catch(() => { readySent = -1; });
+}
 function renderActions() {
   const mv = $('moves'), title = $('actTitle');
   document.querySelectorAll('.mon, .hud').forEach(e => e.classList.remove('targetable'));
@@ -550,6 +557,7 @@ function renderActions() {
     title.textContent = `${actor.name}: pick a target for ${pickMove.name}`;
     pickMove.targets.forEach(i => { monEl(i) && monEl(i).classList.add('targetable'); hudEl(i) && hudEl(i).classList.add('targetable'); });
   } else title.textContent = `Your ${actor.name} is up. Choose a move:`;
+  tellReady();
   mv.innerHTML = need.moves.map(m => {
     const d = DEX.moves[m.name] || {};
     const pw = d.type === 'Damage' ? `${d.power}${d.trigger > 1 ? '×' + d.trigger : ''} ${d.scale}` : `${d.type} ${d.power}`;
@@ -622,7 +630,8 @@ setInterval(() => {
   const c = $('clock'), big = $('countdown');
   if (!c) return;
   if (!clock || over != null || !sess) { c.textContent = ''; big.classList.add('hidden'); return; }
-  const s = Math.max(0, Math.ceil((clock.until - Date.now()) / 1000));
+  // the clock only runs once the mover's screen shows the moves (until then it shows the full time)
+  const s = clock.ready ? Math.max(0, Math.ceil((clock.until - Date.now()) / 1000)) : Math.round(clock.full / 1000);
   c.textContent = `${clock.side === me() ? 'Your' : "Opponent's"} time: ${s}s`;
   const mine = clock.side === me();
   c.classList.toggle('low', s <= 15 && mine);
