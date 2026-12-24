@@ -24,6 +24,9 @@ type B = Battle<'static, 'static, PyRandom>;
 
 /// seconds a ranked player has for each move; running out loses the battle
 const TURN_SECS: u64 = 45;
+/// the turn clock starts once the player's screen has finished the animations and shows the moves
+/// (POST /api/ready); if that never comes it starts by itself after this many seconds
+const READY_GRACE_SECS: u64 = 30;
 const MAX_ROOMS: usize = 500;
 // each open page holds one WebSocket (or, without one, 1-2 long polls) plus short requests
 const MAX_CONNECTIONS: usize = 1500;
@@ -59,6 +62,8 @@ struct Room {
     how: String,
     /// ranked: the side whose move is awaited and when its time runs out
     deadline: Option<(usize, Instant)>,
+    /// false while the turn clock waits for the mover's screen (deadline then includes READY_GRACE_SECS)
+    clock_ready: bool,
     version: u64,
     last: Instant,
 }
@@ -77,7 +82,7 @@ impl Drop for Room {
 impl Room {
     fn new(vsai: bool, ranked: bool) -> Room {
         Room { battle: None, teams: [None, None], owned: Vec::new(), players: [None, None], sheets: [Value::Null, Value::Null], recorded: false, vsai, game_ai: false, ranked, mode: 0, rated: false,
-               result: Value::Null, events: Vec::new(), waiting: None, over: None, how: String::new(), deadline: None,
+               result: Value::Null, events: Vec::new(), waiting: None, over: None, how: String::new(), deadline: None, clock_ready: false,
                version: 1, last: Instant::now() }
     }
     /// keep a parsed team in this room; the battle borrows it until the room is dropped
@@ -506,9 +511,10 @@ fn need_view(room: &Room, side: usize) -> Value {
 /// after advance(): in ranked rooms, start the clock for whoever must move
 fn arm_timer(room: &mut Room) {
     room.deadline = match (&room.waiting, room.battle.as_ref(), room.ranked, room.over) {
-        (Some((m, _)), Some(b), true, None) => Some((b.mons[*m].side, Instant::now() + Duration::from_secs(TURN_SECS))),
+        (Some((m, _)), Some(b), true, None) => Some((b.mons[*m].side, Instant::now() + Duration::from_secs(TURN_SECS + READY_GRACE_SECS))),
         _ => None,
     };
+    room.clock_ready = false;
 }
 
 /// end a battle early: `loser` forfeits / ran out of time / was banned
@@ -1383,6 +1389,27 @@ fn api_act(req: &Req) -> Resp {
     ok(json!({"ok": true}))
 }
 
+/// the mover's screen has played every event and shows the move buttons: start their turn clock now
+fn api_ready(req: &Req) -> Resp {
+    let code = req.s("room");
+    let mut lb = lobby();
+    let Some(room) = lb.rooms.get_mut(&code) else { return err("no such room") };
+    let Some(side) = side_of(room, &req.room_token()) else { return fail(403, "not a player in this room") };
+    let seen = req.body["seen"].as_u64().unwrap_or(0) as usize;
+    let mut changed = false;
+    if let Some((s, t)) = room.deadline {
+        if s == side && !room.clock_ready && seen >= room.events.len() {
+            room.deadline = Some((s, t.min(Instant::now() + Duration::from_secs(TURN_SECS))));
+            room.clock_ready = true;
+            touch(room);
+            changed = true;
+        }
+    }
+    drop(lb);
+    if changed { hub().cv.notify_all(); }
+    ok(json!({"ok": true}))
+}
+
 fn api_forfeit(req: &Req) -> Resp {
     let code = req.s("room");
     let mut lb = lobby();
@@ -1403,7 +1430,8 @@ fn state_json(lb: &Lobby, code: &str, token: &str, since: usize) -> Value {
     let Some(side) = side_of(room, token) else { return json!({"error": "not a player in this room"}) };
     let names: Vec<Value> = room.players.iter().map(|p| p.as_ref().map(|p| json!(p.name)).unwrap_or(Value::Null)).collect();
     let ev: Vec<&Value> = room.events.iter().skip(since).map(|e| &e[side]).collect();
-    let clock = room.deadline.map(|(s, t)| json!({"side": s, "ms": t.saturating_duration_since(Instant::now()).as_millis() as u64}));
+    let clock = room.deadline.map(|(s, t)| json!({"side": s, "ms": t.saturating_duration_since(Instant::now()).as_millis() as u64,
+                                                    "ready": room.clock_ready, "full": TURN_SECS * 1000}));
     json!({
         "v": room.version, "side": side, "players": names, "vsai": room.vsai, "ranked": room.ranked, "mode": room.mode,
         "started": room.battle.is_some(), "events": ev, "total": room.events.len(),
@@ -1624,6 +1652,7 @@ fn handle(mut s: TcpStream) {
         ("POST", "/api/create") => api_create(&req),
         ("POST", "/api/join") => api_join(&req),
         ("POST", "/api/act") => api_act(&req),
+        ("POST", "/api/ready") => api_ready(&req),
         ("POST", "/api/forfeit") => api_forfeit(&req),
         ("POST", "/api/signup") => api_signup(&req),
         ("POST", "/api/login") => api_login(&req),
