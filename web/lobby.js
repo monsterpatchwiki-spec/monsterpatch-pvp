@@ -37,7 +37,7 @@ function saveTeams() {
   localStorage.setItem('mppvp_teams', JSON.stringify(TEAMS));
   localStorage.setItem('mppvp_active', String(ACTIVE));
   localStorage.removeItem('mppvp_synced');   // set again once the account has this version
-  if (ME) pushTeams(); else syncNote('Saved on this device. Log in to keep your teams on your account.');
+  if (ME) { localStorage.setItem('mppvp_owner', ME.name); pushTeams(); } else syncNote('Saved on this device. Log in to keep your teams on your account.');
 }
 // logged in: the account keeps the teams (sent a moment after each save), this device keeps a copy
 let pushTimer = null;
@@ -64,7 +64,9 @@ async function pullTeams() {
   const key = squadKey, editing = bDirty ? activeTeam() : null;
   const server = Array.isArray(r.teams) ? r.teams : [];
   const have = new Set(server.map(key));
-  const extra = localStorage.getItem('mppvp_synced') === ME.name ? [] : TEAMS.filter(t => (t.squad || []).length && !have.has(key(t)));
+  // device teams are only added when they were made as a guest, never when they belong to another account
+  const owner = localStorage.getItem('mppvp_owner');
+  const extra = localStorage.getItem('mppvp_synced') === ME.name || (owner && owner !== ME.name) ? [] : TEAMS.filter(t => (t.squad || []).length && !have.has(key(t)));
   // drop exact copies (same name and same squad), which an earlier bug added on every page load
   const seen = new Set(), all = [...server, ...extra], same = t => t.name + key(t);
   const merged = all.filter(t => !(t.squad || []).length || (!seen.has(same(t)) && seen.add(same(t)))).slice(0, 50);
@@ -78,10 +80,21 @@ async function pullTeams() {
   }
   localStorage.setItem('mppvp_teams', JSON.stringify(TEAMS));
   localStorage.setItem('mppvp_active', String(ACTIVE));
+  localStorage.setItem('mppvp_owner', ME.name);
   if (extra.length || !server.length || merged.length !== server.length) pushTeams();
   else { localStorage.setItem('mppvp_synced', ME.name); syncNote(`Saved to ${ME.name}.`); }
   renderTeams();
   if (curTab === 'builder' && !bDirty) { bLoad(); renderBuilder(); }
+}
+/// logging out (or deleting the account): this device forgets that account's teams
+function clearDeviceTeams() {
+  clearTimeout(pushTimer);
+  ['mppvp_teams', 'mppvp_active', 'mppvp_synced', 'mppvp_owner', 'mppvp_team'].forEach(k => localStorage.removeItem(k));
+  TEAMS = [{ name: 'Team 1', squad: [] }]; ACTIVE = 0;
+  bLoad();   // drops unsaved builder edits too
+  renderTeams();
+  if (curTab === 'builder') renderBuilder();
+  syncNote('Log in to keep your teams on your account.');
 }
 function activeTeam() { return TEAMS[ACTIVE] || null; }
 function teamOut() { return ((activeTeam() || {}).squad || []).filter(s => s && s.mon).map((s, i) => ({ ...s, slot: s.slot || DEFAULT_SLOTS[i] })); }
@@ -277,10 +290,10 @@ $('btnSignup').onclick = async () => {
 $('btnDelete').onclick = async () => {
   if (!$('delPass').value) return lobbyMsg('Type your password first.');
   if (!confirm(`Delete ${ME.name} for good? This can't be undone.`)) return;
-  try { await api('/api/delete_account', { password: $('delPass').value }); $('delPass').value = ''; ME = null; queueOn = false; renderAccount(); showTab('ranked'); lobbyMsg('Your account was deleted.', true); WS.reset(); }
+  try { await api('/api/delete_account', { password: $('delPass').value }); $('delPass').value = ''; ME = null; queueOn = false; clearDeviceTeams(); renderAccount(); showTab('ranked'); lobbyMsg('Your account was deleted.', true); WS.reset(); }
   catch (e) { lobbyMsg(e.message); }
 };
-$('btnLogout').onclick = async () => { await api('/api/logout', {}).catch(() => { }); ME = null; queueOn = false; renderAccount(); showTab('ranked'); WS.reset(); };
+$('btnLogout').onclick = async () => { clearTimeout(pushTimer); await api('/api/logout', {}).catch(() => { }); ME = null; queueOn = false; clearDeviceTeams(); renderAccount(); showTab('ranked'); WS.reset(); };
 $('lnkForgot').onclick = e => { e.preventDefault(); $('forgotBox').classList.toggle('hidden'); };
 $('btnForgot').onclick = async () => {
   try { const r = await api('/api/forgot', { email: $('fgEmail').value.trim() }); lobbyMsg(r.msg, true); } catch (e) { lobbyMsg(e.message); }
